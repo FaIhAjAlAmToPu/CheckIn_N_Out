@@ -1,0 +1,6 @@
+{
+  "name": "Threshold",
+  "description": "Mobile-first organization inside/outside presence tracker with live daily timers, configurable threshold hours, and weekly goal reports for Android and iOS.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

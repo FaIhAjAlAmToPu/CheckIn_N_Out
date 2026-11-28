@@ -1,0 +1,501 @@
+import React, { useEffect, useState } from 'react';
+import { X } from 'lucide-react';
+import type { TimeSegment } from '../types/tracker';
+import { DEFAULT_THRESHOLD_END, DEFAULT_THRESHOLD_START, toDateInputValue, toTimeInputValue } from '../utils/timeCalc';
+
+interface ArrivalModalProps {
+  open: boolean;
+  onClose: () => void;
+  onConfirm: (arrivalMs: number) => void;
+}
+
+export const ArrivalModal: React.FC<ArrivalModalProps> = ({ open, onClose, onConfirm }) => {
+  const [timeVal, setTimeVal] = useState('09:00');
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (open) {
+      setTimeVal(toTimeInputValue(Date.now()));
+      setError('');
+    }
+  }, [open]);
+
+  if (!open) return null;
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!timeVal) return;
+    const [hh, mm] = timeVal.split(':').map(Number);
+    const d = new Date();
+    d.setHours(hh, mm, 0, 0);
+    if (d.getTime() > Date.now()) {
+      setError('Arrival time cannot be in the future.');
+      return;
+    }
+    onConfirm(d.getTime());
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 backdrop-blur-xs sm:items-center sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="arrival-modal-title"
+    >
+      <form
+        onSubmit={handleSubmit}
+        className="w-full max-w-md rounded-t-3xl bg-white p-6 pb-safe shadow-xl sm:rounded-2xl"
+      >
+        <div className="mx-auto mb-4 h-1.5 w-10 rounded-full bg-slate-200 sm:hidden" />
+        <div className="flex items-center justify-between">
+          <h3 id="arrival-modal-title" className="text-base font-bold text-slate-900">
+            Set Today&apos;s Arrival Time
+          </h3>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close modal"
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+        <p className="mt-1 text-sm text-slate-600">
+          Pick the time you arrived at your organization today.
+        </p>
+
+        <div className="mt-4">
+          <label htmlFor="arrival-time-input" className="block text-xs font-semibold text-slate-700">
+            Arrival Time Today
+          </label>
+          <input
+            id="arrival-time-input"
+            type="time"
+            value={timeVal}
+            onChange={(e) => {
+              setTimeVal(e.target.value);
+              setError('');
+            }}
+            className="mt-1.5 min-h-[44px] w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-900 focus:border-blue-600 focus:outline-none"
+          />
+          {error && <p className="mt-1.5 text-xs font-medium text-red-600">{error}</p>}
+        </div>
+
+        <div className="mt-5 grid grid-cols-2 gap-3">
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[44px] rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            className="min-h-[44px] rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700"
+          >
+            Start From Time
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+};
+
+interface WindowModalProps {
+  open: boolean;
+  enabled: boolean;
+  start: string;
+  end: string;
+  onClose: () => void;
+  onSave: (enabled: boolean, start: string, end: string) => void;
+}
+
+export const WindowModal: React.FC<WindowModalProps> = ({
+  open,
+  enabled,
+  start,
+  end,
+  onClose,
+  onSave,
+}) => {
+  const [localEnabled, setLocalEnabled] = useState(enabled);
+  const [localStart, setLocalStart] = useState(start);
+  const [localEnd, setLocalEnd] = useState(end);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (open) {
+      setLocalEnabled(enabled);
+      setLocalStart(start);
+      setLocalEnd(end);
+      setError('');
+    }
+  }, [open, enabled, start, end]);
+
+  if (!open) return null;
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (localEnabled && localStart >= localEnd) {
+      setError('Start time must be earlier than end time.');
+      return;
+    }
+    onSave(localEnabled, localStart, localEnd);
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 backdrop-blur-xs sm:items-center sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="window-modal-title"
+    >
+      <form
+        onSubmit={handleSubmit}
+        className="w-full max-w-md rounded-t-3xl bg-white p-6 pb-safe shadow-xl sm:rounded-2xl"
+      >
+        <div className="mx-auto mb-4 h-1.5 w-10 rounded-full bg-slate-200 sm:hidden" />
+        <div className="flex items-center justify-between">
+          <h3 id="window-modal-title" className="text-base font-bold text-slate-900">
+            Organization Counted Hours
+          </h3>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close modal"
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+        <p className="mt-1 text-sm text-slate-600">
+          Sessions outside these hours are still recorded in your logs, while counted totals reflect time within this window.
+        </p>
+
+        <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-4">
+          <label htmlFor="modal-threshold-toggle" className="text-sm font-semibold text-slate-900">
+            Count only within Org Hours
+          </label>
+          <input
+            id="modal-threshold-toggle"
+            type="checkbox"
+            checked={localEnabled}
+            onChange={(e) => setLocalEnabled(e.target.checked)}
+            className="h-5 w-5 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+          />
+        </div>
+
+        <div className={`mt-4 grid grid-cols-2 gap-3 transition-opacity ${localEnabled ? 'opacity-100' : 'opacity-45'}`}>
+          <div>
+            <label htmlFor="modal-start-time" className="block text-xs font-semibold text-slate-700">
+              Start Time
+            </label>
+            <input
+              id="modal-start-time"
+              type="time"
+              value={localStart}
+              disabled={!localEnabled}
+              onChange={(e) => {
+                setLocalStart(e.target.value);
+                setError('');
+              }}
+              className="mt-1.5 min-h-[44px] w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-900 disabled:bg-slate-50"
+            />
+          </div>
+          <div>
+            <label htmlFor="modal-end-time" className="block text-xs font-semibold text-slate-700">
+              End Time
+            </label>
+            <input
+              id="modal-end-time"
+              type="time"
+              value={localEnd}
+              disabled={!localEnabled}
+              onChange={(e) => {
+                setLocalEnd(e.target.value);
+                setError('');
+              }}
+              className="mt-1.5 min-h-[44px] w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-900 disabled:bg-slate-50"
+            />
+          </div>
+        </div>
+
+        {error && <p className="mt-2 text-xs font-medium text-red-600">{error}</p>}
+
+        <button
+          type="button"
+          onClick={() => {
+            setLocalEnabled(true);
+            setLocalStart(DEFAULT_THRESHOLD_START);
+            setLocalEnd(DEFAULT_THRESHOLD_END);
+            setError('');
+          }}
+          className="mt-3 min-h-[36px] text-xs font-semibold text-blue-600 hover:text-blue-700"
+        >
+          Reset to Default (8:00 AM – 6:30 PM)
+        </button>
+
+        <div className="mt-4 grid grid-cols-2 gap-3">
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[44px] rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            className="min-h-[44px] rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
+          >
+            Apply
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+};
+
+interface LogEditorModalProps {
+  open: boolean;
+  segment: TimeSegment | null; // null = creating a new manual entry
+  onClose: () => void;
+  onSave: (seg: TimeSegment) => void;
+}
+
+export const LogEditorModal: React.FC<LogEditorModalProps> = ({ open, segment, onClose, onSave }) => {
+  const [type, setType] = useState<'inside' | 'outside'>('outside');
+  const [dateStr, setDateStr] = useState('');
+  const [startStr, setStartStr] = useState('');
+  const [endStr, setEndStr] = useState('');
+  const [note, setNote] = useState('');
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (open) {
+      if (segment) {
+        setType(segment.type);
+        setDateStr(toDateInputValue(segment.start));
+        setStartStr(toTimeInputValue(segment.start));
+        setEndStr(toTimeInputValue(segment.end));
+        setNote(segment.note);
+      } else {
+        const now = Date.now();
+        setType('outside');
+        setDateStr(toDateInputValue(now));
+        setStartStr(toTimeInputValue(now - 1800000));
+        setEndStr(toTimeInputValue(now));
+        setNote('');
+      }
+      setError('');
+    }
+  }, [open, segment]);
+
+  if (!open) return null;
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!dateStr || !startStr || !endStr) {
+      setError('Please enter date, start time, and end time.');
+      return;
+    }
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const [sh, sm] = startStr.split(':').map(Number);
+    const [eh, em] = endStr.split(':').map(Number);
+    const startMs = new Date(y, m - 1, d, sh, sm, 0, 0).getTime();
+    const endMs = new Date(y, m - 1, d, eh, em, 0, 0).getTime();
+
+    if (endMs <= startMs) {
+      setError('End time must be after start time.');
+      return;
+    }
+
+    onSave({
+      id: segment ? segment.id : `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      type,
+      start: startMs,
+      end: endMs,
+      note: note.trim() || (type === 'inside' ? 'Inside Org' : 'Outside'),
+    });
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 backdrop-blur-xs sm:items-center sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="log-editor-title"
+    >
+      <form
+        onSubmit={handleSubmit}
+        className="w-full max-w-md rounded-t-3xl bg-white p-6 pb-safe shadow-xl sm:rounded-2xl"
+      >
+        <div className="mx-auto mb-4 h-1.5 w-10 rounded-full bg-slate-200 sm:hidden" />
+        <div className="flex items-center justify-between">
+          <h3 id="log-editor-title" className="text-base font-bold text-slate-900">
+            {segment ? 'Edit Session' : 'Add Manual Entry'}
+          </h3>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close modal"
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <div className="mt-3 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1">
+          <button
+            type="button"
+            onClick={() => setType('inside')}
+            className={`min-h-[40px] rounded-lg text-xs font-semibold transition-colors ${
+              type === 'inside' ? 'bg-white text-emerald-700 shadow-xs' : 'text-slate-600'
+            }`}
+          >
+            Inside Org
+          </button>
+          <button
+            type="button"
+            onClick={() => setType('outside')}
+            className={`min-h-[40px] rounded-lg text-xs font-semibold transition-colors ${
+              type === 'outside' ? 'bg-white text-amber-700 shadow-xs' : 'text-slate-600'
+            }`}
+          >
+            Outside Org
+          </button>
+        </div>
+
+        <div className="mt-4 space-y-3">
+          <div>
+            <label htmlFor="log-date" className="block text-xs font-semibold text-slate-700">
+              Date
+            </label>
+            <input
+              id="log-date"
+              type="date"
+              value={dateStr}
+              onChange={(e) => setDateStr(e.target.value)}
+              className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="log-start" className="block text-xs font-semibold text-slate-700">
+                Start Time
+              </label>
+              <input
+                id="log-start"
+                type="time"
+                value={startStr}
+                onChange={(e) => {
+                  setStartStr(e.target.value);
+                  setError('');
+                }}
+                className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900"
+              />
+            </div>
+            <div>
+              <label htmlFor="log-end" className="block text-xs font-semibold text-slate-700">
+                End Time
+              </label>
+              <input
+                id="log-end"
+                type="time"
+                value={endStr}
+                onChange={(e) => {
+                  setEndStr(e.target.value);
+                  setError('');
+                }}
+                className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900"
+              />
+            </div>
+          </div>
+          <div>
+            <label htmlFor="log-note" className="block text-xs font-semibold text-slate-700">
+              Note / Reason
+            </label>
+            <input
+              id="log-note"
+              type="text"
+              value={note}
+              placeholder={type === 'inside' ? 'Inside Org' : 'e.g., Client visit, Lunch'}
+              onChange={(e) => setNote(e.target.value)}
+              className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900"
+            />
+          </div>
+        </div>
+
+        {error && <p className="mt-2 text-xs font-medium text-red-600">{error}</p>}
+
+        <div className="mt-5 grid grid-cols-2 gap-3">
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[44px] rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            className="min-h-[44px] rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
+          >
+            Save Entry
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+};
+
+interface ConfirmModalProps {
+  open: boolean;
+  title: string;
+  message: string;
+  confirmLabel: string;
+  onCancel: () => void;
+  onConfirm: () => void;
+}
+
+export const ConfirmModal: React.FC<ConfirmModalProps> = ({
+  open,
+  title,
+  message,
+  confirmLabel,
+  onCancel,
+  onConfirm,
+}) => {
+  if (!open) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 backdrop-blur-xs sm:items-center sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="confirm-modal-title"
+    >
+      <div className="w-full max-w-sm rounded-t-3xl bg-white p-6 pb-safe shadow-xl sm:rounded-2xl">
+        <div className="mx-auto mb-4 h-1.5 w-10 rounded-full bg-slate-200 sm:hidden" />
+        <h3 id="confirm-modal-title" className="text-base font-bold text-slate-900">
+          {title}
+        </h3>
+        <p className="mt-1.5 text-sm text-slate-600">{message}</p>
+        <div className="mt-5 grid grid-cols-2 gap-3">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="min-h-[44px] rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={onConfirm}
+            className="min-h-[44px] rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-700"
+          >
+            {confirmLabel}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
