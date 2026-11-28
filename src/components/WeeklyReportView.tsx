@@ -8,6 +8,7 @@ import {
   formatHuman,
   getStatsInRange,
   getWeekBounds,
+  getWeeklyPacingHint,
 } from '../utils/timeCalc';
 
 interface WeeklyReportViewProps {
@@ -88,6 +89,11 @@ export const WeeklyReportView: React.FC<WeeklyReportViewProps> = ({
     goalLeft = `${formatHuman(metricMs)} outside (${pct}%)`;
     goalRight = `Target: ${formatHuman(goalMs)}`;
   }
+
+  const pacingHint =
+    weekOffset === 0
+      ? getWeeklyPacingHint(metricMs, goalMs, mode, startMs, endMs, now)
+      : null;
 
   // 7-day dataset
   const days = Array.from({ length: 7 }, (_, i) => {
@@ -252,6 +258,9 @@ export const WeeklyReportView: React.FC<WeeklyReportViewProps> = ({
               <span>{goalLeft}</span>
               <span>{goalRight}</span>
             </div>
+            {pacingHint && (
+              <p className="mt-2 text-xs font-medium text-slate-600">{pacingHint}</p>
+            )}
           </div>
         </section>
 

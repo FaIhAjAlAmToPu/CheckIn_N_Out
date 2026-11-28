@@ -1,6 +1,17 @@
 import React, { useState } from 'react';
-import { ArrowUpRight, Building2, Clock, LogOut, SlidersHorizontal } from 'lucide-react';
+import {
+  ArrowUpRight,
+  BellRing,
+  Building2,
+  Clock,
+  LocateFixed,
+  LogOut,
+  MapPin,
+  RefreshCw,
+  SlidersHorizontal,
+} from 'lucide-react';
 import type { TrackerState } from '../types/tracker';
+import { formatDistance, type GeoFix } from '../utils/geolocation';
 import {
   format12Hour,
   formatDate,
@@ -13,13 +24,28 @@ import {
   isNowWithinThreshold,
 } from '../utils/timeCalc';
 
+export interface AutoDetectInfo {
+  status: 'idle' | 'watching' | 'error';
+  errorMessage: string | null;
+  fix: GeoFix | null;
+  distanceMeters: number | null;
+  isInsidePerimeter: boolean | null;
+  promptAction: 'enter' | 'exit' | null;
+}
+
 interface TrackerViewProps {
   state: TrackerState;
   now: number;
+  autoDetect: AutoDetectInfo;
   onPrimaryAction: (note: string) => void;
   onEndDay: () => void;
   onOpenArrivalModal: () => void;
   onOpenWindowModal: () => void;
+  onOpenOrgLocationModal: () => void;
+  onToggleAutoDetect: (enabled: boolean) => void;
+  onRefreshGeo: () => void;
+  onAcceptAutoDetectPrompt: () => void;
+  onDismissAutoDetectPrompt: () => void;
   onCloseOvernightAtThreshold: () => void;
 }
 
@@ -28,10 +54,16 @@ const QUICK_REASONS = ['Lunch / Break', 'Client / Field', 'Personal'];
 export const TrackerView: React.FC<TrackerViewProps> = ({
   state,
   now,
+  autoDetect,
   onPrimaryAction,
   onEndDay,
   onOpenArrivalModal,
   onOpenWindowModal,
+  onOpenOrgLocationModal,
+  onToggleAutoDetect,
+  onRefreshGeo,
+  onAcceptAutoDetectPrompt,
+  onDismissAutoDetectPrompt,
   onCloseOvernightAtThreshold,
 }) => {
   const [noteInput, setNoteInput] = useState('');
@@ -47,6 +79,24 @@ export const TrackerView: React.FC<TrackerViewProps> = ({
 
   const isOvernightOpen =
     state.currentState !== 'off' && state.sessionStart !== null && state.sessionStart < startMs;
+
+  // Outside overdue alert check
+  const outsideElapsedMs =
+    state.currentState === 'outside' && state.sessionStart ? Math.max(0, now - state.sessionStart) : 0;
+  const isOutsideOverdue =
+    state.currentState === 'outside' &&
+    state.settings.outsideAlertEnabled &&
+    outsideElapsedMs >= state.settings.outsideAlertMinutes * 60000;
+
+  // End-of-day reminder banner check (past thresholdEnd + 15m while still active)
+  const [endH, endM] = state.settings.thresholdEnd.split(':').map(Number);
+  const endReminderTime = new Date(startMs);
+  endReminderTime.setHours(endH || 18, (endM || 30) + 15, 0, 0);
+  const showEndOfDayBanner =
+    state.settings.endOfDayReminderEnabled &&
+    state.currentState !== 'off' &&
+    !isOvernightOpen &&
+    now >= endReminderTime.getTime();
 
   const heroTimerMs =
     state.currentState === 'outside' && state.sessionStart
@@ -71,168 +121,345 @@ export const TrackerView: React.FC<TrackerViewProps> = ({
     (seg) => seg.end >= startMs && seg.start < endMs
   );
 
+  const orgLoc = state.settings.orgLocation;
+
   return (
     <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
-      {/* LEFT / PRIMARY: HERO ACTION CARD */}
-      <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs lg:col-span-7 lg:p-8">
-        {isOvernightOpen && state.sessionStart && (
-          <div className="mb-5 flex flex-col gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-left sm:flex-row sm:items-center sm:justify-between">
-            <div className="text-xs text-amber-900">
-              <span className="font-semibold">Open session from {formatDate(state.sessionStart)}</span>
-              <span className="block text-amber-800">
-                Close yesterday&apos;s shift before continuing today.
-              </span>
+      {/* LEFT / PRIMARY: HERO ACTION CARD + AUTO-DETECT */}
+      <div className="space-y-4 lg:col-span-7">
+        {/* Auto-Detect Sync Prompt Banner */}
+        {autoDetect.promptAction && orgLoc && (
+          <div
+            role="status"
+            className="flex flex-col gap-3 rounded-2xl border border-blue-200 bg-blue-50/90 p-4 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-blue-900">
+                <LocateFixed className="h-4 w-4 shrink-0 text-blue-700" aria-hidden="true" />
+                <span>
+                  {autoDetect.promptAction === 'enter'
+                    ? `Inside ${orgLoc.label} perimeter`
+                    : `Outside ${orgLoc.label} perimeter`}
+                </span>
+                {autoDetect.distanceMeters !== null && (
+                  <span className="font-mono font-semibold text-blue-700 tabular-nums">
+                    ({formatDistance(autoDetect.distanceMeters)} away)
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 text-xs text-blue-800">
+                {autoDetect.promptAction === 'enter'
+                  ? alreadyActiveToday
+                    ? 'Your location matches your organization. Resume your day inside?'
+                    : 'Your location matches your organization. Check in inside now?'
+                  : 'You moved beyond your organization radius. Switch status to Going Outside?'}
+              </p>
             </div>
-            <button
-              type="button"
-              onClick={onCloseOvernightAtThreshold}
-              className="min-h-[38px] shrink-0 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
-            >
-              Close at {format12Hour(state.settings.thresholdEnd)}
-            </button>
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={onDismissAutoDetectPrompt}
+                className="min-h-[40px] rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Dismiss
+              </button>
+              <button
+                type="button"
+                onClick={onAcceptAutoDetectPrompt}
+                className={`min-h-[40px] whitespace-nowrap rounded-lg px-3.5 py-1.5 text-xs font-bold text-white ${
+                  autoDetect.promptAction === 'enter'
+                    ? 'bg-emerald-600 hover:bg-emerald-700'
+                    : 'bg-amber-600 hover:bg-amber-700'
+                }`}
+              >
+                {autoDetect.promptAction === 'enter'
+                  ? alreadyActiveToday
+                    ? 'Resume Inside'
+                    : 'Check In Inside'
+                  : 'Switch to Outside'}
+              </button>
+            </div>
           </div>
         )}
 
-        <div className="text-center">
-          {/* Clean unboxed status kicker (Zero-Pill) */}
-          <div className="inline-flex items-center gap-2 text-xs font-semibold tracking-wide">
-            {state.currentState === 'inside' && (
-              <>
-                <Building2 className="h-4 w-4 text-emerald-600" aria-hidden="true" />
-                <span className="text-emerald-700">Inside Organization</span>
-                <span className="text-slate-300" aria-hidden="true">·</span>
-                <span className="text-slate-500">Time Inside Today</span>
-              </>
-            )}
-            {state.currentState === 'outside' && (
-              <>
-                <ArrowUpRight className="h-4 w-4 text-amber-600" aria-hidden="true" />
-                <span className="text-amber-700">Outside Organization</span>
-                <span className="text-slate-300" aria-hidden="true">·</span>
-                <span className="text-slate-500">Current Trip Timer</span>
-              </>
-            )}
-            {state.currentState === 'off' && (
-              <>
-                <Clock className="h-4 w-4 text-slate-400" aria-hidden="true" />
-                <span className="text-slate-600">
-                  {alreadyActiveToday ? 'Off Duty Today' : 'Not at Organization'}
+        <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs lg:p-8">
+          {isOvernightOpen && state.sessionStart && (
+            <div className="mb-5 flex flex-col gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-left sm:flex-row sm:items-center sm:justify-between">
+              <div className="text-xs text-amber-900">
+                <span className="font-semibold">Open session from {formatDate(state.sessionStart)}</span>
+                <span className="block text-amber-800">
+                  Close yesterday&apos;s shift before continuing today.
                 </span>
-              </>
-            )}
-          </div>
-
-          {/* Primary Tabular Timer */}
-          <div className="mt-3 font-mono text-5xl font-bold tracking-tight text-slate-900 tabular-nums sm:text-6xl">
-            {formatHMS(heroTimerMs)}
-          </div>
-
-          {/* Contextual Subtitle */}
-          <p className="mt-2.5 text-sm text-slate-600">
-            {state.currentState === 'inside' && state.sessionStart && (
-              <>
-                Current stretch <span className="font-mono font-medium text-slate-800 tabular-nums">{formatHMS(Math.max(0, now - Math.max(state.sessionStart, startMs)))}</span>
-                <span className="mx-1.5 text-slate-300" aria-hidden="true">·</span>
-                Since {formatTime(state.sessionStart)}
-              </>
-            )}
-            {state.currentState === 'outside' && state.sessionStart && (
-              <>
-                Stepped out at {formatTime(state.sessionStart)}
-                {state.currentNote ? ` · ${state.currentNote}` : ''}
-              </>
-            )}
-            {state.currentState === 'off' && (
-              <>
-                {alreadyActiveToday
-                  ? `Total inside today: ${formatHuman(rawToday.insideMs)} · Tap below if returning`
-                  : 'Tap below when you arrive at your organization'}
-              </>
-            )}
-          </p>
-
-          {/* Subtle after-hours threshold notice */}
-          {state.currentState !== 'off' && state.settings.thresholdEnabled && !withinThreshold && (
-            <p className="mt-2 text-xs font-medium text-blue-700">
-              Outside org hours ({format12Hour(state.settings.thresholdStart)} – {format12Hour(state.settings.thresholdEnd)})
-              <span className="mx-1.5 text-blue-300" aria-hidden="true">·</span>
-              Recorded in logs, not counted toward threshold
-            </p>
+              </div>
+              <button
+                type="button"
+                onClick={onCloseOvernightAtThreshold}
+                className="min-h-[38px] shrink-0 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
+              >
+                Close at {format12Hour(state.settings.thresholdEnd)}
+              </button>
+            </div>
           )}
-        </div>
 
-        {/* Reason Selector when currently Inside */}
-        {state.currentState === 'inside' && (
-          <div className="mt-6 border-t border-slate-100 pt-5">
-            <div className="flex flex-wrap justify-center gap-2">
-              {QUICK_REASONS.map((reason) => {
-                const selected = noteInput === reason;
-                return (
+          {isOutsideOverdue && (
+            <div
+              role="alert"
+              className="mb-5 flex items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-left"
+            >
+              <div className="flex items-center gap-2.5 text-xs text-amber-950">
+                <BellRing className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+                <span>
+                  Outside alert: You&apos;ve been outside past your{' '}
+                  <strong className="tabular-nums">{state.settings.outsideAlertMinutes}m</strong> limit.
+                </span>
+              </div>
+            </div>
+          )}
+
+          {showEndOfDayBanner && !isOutsideOverdue && (
+            <div className="mb-5 flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-left">
+              <div className="text-xs text-slate-700">
+                Past <span className="font-semibold">{format12Hour(state.settings.thresholdEnd)}</span> closing time — tap <strong>Leave for the Day</strong> if your shift has ended.
+              </div>
+            </div>
+          )}
+
+          <div className="text-center">
+            {/* Clean unboxed status kicker (Zero-Pill) */}
+            <div className="inline-flex items-center gap-2 text-xs font-semibold tracking-wide">
+              {state.currentState === 'inside' && (
+                <>
+                  <Building2 className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                  <span className="text-emerald-700">Inside Organization</span>
+                  <span className="text-slate-300" aria-hidden="true">·</span>
+                  <span className="text-slate-500">Time Inside Today</span>
+                </>
+              )}
+              {state.currentState === 'outside' && (
+                <>
+                  <ArrowUpRight className="h-4 w-4 text-amber-600" aria-hidden="true" />
+                  <span className="text-amber-700">Outside Organization</span>
+                  <span className="text-slate-300" aria-hidden="true">·</span>
+                  <span className="text-slate-500">Current Trip Timer</span>
+                </>
+              )}
+              {state.currentState === 'off' && (
+                <>
+                  <Clock className="h-4 w-4 text-slate-400" aria-hidden="true" />
+                  <span className="text-slate-600">
+                    {alreadyActiveToday ? 'Off Duty Today' : 'Not at Organization'}
+                  </span>
+                </>
+              )}
+            </div>
+
+            {/* Primary Tabular Timer */}
+            <div className="mt-3 font-mono text-5xl font-bold tracking-tight text-slate-900 tabular-nums sm:text-6xl">
+              {formatHMS(heroTimerMs)}
+            </div>
+
+            {/* Contextual Subtitle */}
+            <p className="mt-2.5 text-sm text-slate-600">
+              {state.currentState === 'inside' && state.sessionStart && (
+                <>
+                  Current stretch{' '}
+                  <span className="font-mono font-medium text-slate-800 tabular-nums">
+                    {formatHMS(Math.max(0, now - Math.max(state.sessionStart, startMs)))}
+                  </span>
+                  <span className="mx-1.5 text-slate-300" aria-hidden="true">·</span>
+                  Since {formatTime(state.sessionStart)}
+                </>
+              )}
+              {state.currentState === 'outside' && state.sessionStart && (
+                <>
+                  Stepped out at {formatTime(state.sessionStart)}
+                  {state.currentNote ? ` · ${state.currentNote}` : ''}
+                </>
+              )}
+              {state.currentState === 'off' && (
+                <>
+                  {alreadyActiveToday
+                    ? `Total inside today: ${formatHuman(rawToday.insideMs)} · Tap below if returning`
+                    : 'Tap below when you arrive at your organization'}
+                </>
+              )}
+            </p>
+
+            {/* Subtle after-hours threshold notice */}
+            {state.currentState !== 'off' && state.settings.thresholdEnabled && !withinThreshold && (
+              <p className="mt-2 text-xs font-medium text-blue-700">
+                Outside org hours ({format12Hour(state.settings.thresholdStart)} –{' '}
+                {format12Hour(state.settings.thresholdEnd)})
+                <span className="mx-1.5 text-blue-300" aria-hidden="true">·</span>
+                Recorded in logs, not counted toward threshold
+              </p>
+            )}
+          </div>
+
+          {/* Reason Selector when currently Inside */}
+          {state.currentState === 'inside' && (
+            <div className="mt-6 border-t border-slate-100 pt-5">
+              <div className="flex flex-wrap justify-center gap-2">
+                {QUICK_REASONS.map((reason) => {
+                  const selected = noteInput === reason;
+                  return (
+                    <button
+                      key={reason}
+                      type="button"
+                      onClick={() => setNoteInput(selected ? '' : reason)}
+                      className={`min-h-[38px] rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                        selected
+                          ? 'bg-slate-900 text-white'
+                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200/80'
+                      }`}
+                    >
+                      {reason}
+                    </button>
+                  );
+                })}
+              </div>
+              <input
+                type="text"
+                value={noteInput}
+                onChange={(e) => setNoteInput(e.target.value)}
+                placeholder="Optional note before stepping outside..."
+                aria-label="Optional reason for going outside"
+                className="mt-3 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-400 focus:bg-white focus:outline-none"
+              />
+            </div>
+          )}
+
+          {/* Primary & Secondary Thumb-Zone Actions */}
+          <div className="mt-6 space-y-2.5">
+            <button
+              type="button"
+              onClick={handlePrimaryClick}
+              className={`flex min-h-[54px] w-full items-center justify-center gap-2 rounded-xl px-5 py-3.5 text-base font-bold text-white transition-transform active:scale-[0.98] ${
+                state.currentState === 'inside'
+                  ? 'bg-amber-600 hover:bg-amber-700'
+                  : 'bg-emerald-600 hover:bg-emerald-700'
+              }`}
+            >
+              {state.currentState === 'inside' && 'Going Outside'}
+              {state.currentState === 'outside' && 'Back Inside Org'}
+              {state.currentState === 'off' &&
+                (alreadyActiveToday ? 'Back Inside Org (Resume Day)' : 'Arrived Inside (Start Day)')}
+            </button>
+
+            {state.currentState === 'off' && !alreadyActiveToday && (
+              <button
+                type="button"
+                onClick={onOpenArrivalModal}
+                className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50"
+              >
+                Arrived earlier? Set arrival time
+              </button>
+            )}
+
+            {state.currentState !== 'off' && (
+              <button
+                type="button"
+                onClick={onEndDay}
+                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900"
+              >
+                <LogOut className="h-4 w-4" aria-hidden="true" />
+                <span>Leave for the Day (End Shift)</span>
+              </button>
+            )}
+          </div>
+
+          {/* AUTO-DETECT LOCATION BAR */}
+          <div className="mt-6 border-t border-slate-100 pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                  <MapPin className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                  <span>Auto-Detect Location</span>
+                  {orgLoc && (
+                    <>
+                      <span className="text-slate-300" aria-hidden="true">·</span>
+                      <span className="truncate font-medium text-slate-600">
+                        {orgLoc.label} ({orgLoc.radiusMeters}m)
+                      </span>
+                    </>
+                  )}
+                </div>
+
+                {!orgLoc ? (
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Save your org GPS coordinates to detect entry and exit automatically.
+                  </p>
+                ) : !state.settings.autoDetectEnabled ? (
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Paused — enable to monitor perimeter while app is open.
+                  </p>
+                ) : autoDetect.status === 'error' ? (
+                  <p className="mt-0.5 text-xs font-medium text-red-600">
+                    {autoDetect.errorMessage}
+                  </p>
+                ) : autoDetect.distanceMeters !== null ? (
+                  <p className="mt-0.5 text-xs text-slate-600 tabular-nums">
+                    <span
+                      className={`font-semibold ${
+                        autoDetect.isInsidePerimeter ? 'text-emerald-700' : 'text-amber-700'
+                      }`}
+                    >
+                      {autoDetect.isInsidePerimeter ? 'Inside perimeter' : 'Outside perimeter'}
+                    </span>
+                    <span className="mx-1.5 text-slate-300" aria-hidden="true">·</span>
+                    <span>{formatDistance(autoDetect.distanceMeters)} from pin</span>
+                    {autoDetect.fix && (
+                      <>
+                        <span className="mx-1.5 text-slate-300" aria-hidden="true">·</span>
+                        <span>±{autoDetect.fix.accuracy}m GPS</span>
+                      </>
+                    )}
+                  </p>
+                ) : (
+                  <p className="mt-0.5 text-xs text-slate-500">Reading device GPS...</p>
+                )}
+              </div>
+
+              <div className="flex shrink-0 items-center gap-2">
+                {orgLoc && state.settings.autoDetectEnabled && (
                   <button
-                    key={reason}
                     type="button"
-                    onClick={() => setNoteInput(selected ? '' : reason)}
-                    className={`min-h-[38px] rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors ${
-                      selected
+                    onClick={onRefreshGeo}
+                    aria-label="Refresh GPS location"
+                    className="flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={onOpenOrgLocationModal}
+                  className="min-h-[38px] whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  {orgLoc ? 'Edit Pin' : 'Set Org Pin'}
+                </button>
+
+                {orgLoc && (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={state.settings.autoDetectEnabled}
+                    onClick={() => onToggleAutoDetect(!state.settings.autoDetectEnabled)}
+                    className={`min-h-[38px] min-w-[54px] rounded-lg px-2.5 py-1.5 text-xs font-bold transition-colors ${
+                      state.settings.autoDetectEnabled
                         ? 'bg-slate-900 text-white'
-                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200/80'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                     }`}
                   >
-                    {reason}
+                    {state.settings.autoDetectEnabled ? 'On' : 'Off'}
                   </button>
-                );
-              })}
+                )}
+              </div>
             </div>
-            <input
-              type="text"
-              value={noteInput}
-              onChange={(e) => setNoteInput(e.target.value)}
-              placeholder="Optional note before stepping outside..."
-              aria-label="Optional reason for going outside"
-              className="mt-3 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-400 focus:bg-white focus:outline-none"
-            />
           </div>
-        )}
-
-        {/* Primary & Secondary Thumb-Zone Actions */}
-        <div className="mt-6 space-y-2.5">
-          <button
-            type="button"
-            onClick={handlePrimaryClick}
-            className={`flex min-h-[54px] w-full items-center justify-center gap-2 rounded-xl px-5 py-3.5 text-base font-bold text-white transition-transform active:scale-[0.98] ${
-              state.currentState === 'inside'
-                ? 'bg-amber-600 hover:bg-amber-700'
-                : 'bg-emerald-600 hover:bg-emerald-700'
-            }`}
-          >
-            {state.currentState === 'inside' && 'Going Outside'}
-            {state.currentState === 'outside' && 'Back Inside Org'}
-            {state.currentState === 'off' &&
-              (alreadyActiveToday ? 'Back Inside Org (Resume Day)' : 'Arrived Inside (Start Day)')}
-          </button>
-
-          {state.currentState === 'off' && !alreadyActiveToday && (
-            <button
-              type="button"
-              onClick={onOpenArrivalModal}
-              className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50"
-            >
-              Arrived earlier? Set arrival time
-            </button>
-          )}
-
-          {state.currentState !== 'off' && (
-            <button
-              type="button"
-              onClick={onEndDay}
-              className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900"
-            >
-              <LogOut className="h-4 w-4" aria-hidden="true" />
-              <span>Leave for the Day (End Shift)</span>
-            </button>
-          )}
-        </div>
-      </section>
+        </section>
+      </div>
 
       {/* RIGHT / SECONDARY: TODAY'S LIVE BREAKDOWN */}
       <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs lg:col-span-5">

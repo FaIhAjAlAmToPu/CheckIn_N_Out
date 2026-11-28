@@ -1,18 +1,39 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { BarChart3, Clock, ListChecks } from 'lucide-react';
 import { LogsAndSettingsView } from './components/LogsAndSettingsView';
-import { ArrivalModal, ConfirmModal, LogEditorModal, WindowModal } from './components/Modals';
+import {
+  ArrivalModal,
+  ConfirmModal,
+  LogEditorModal,
+  OrgLocationModal,
+  WindowModal,
+} from './components/Modals';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
-import { TrackerView } from './components/TrackerView';
+import { type AutoDetectInfo, TrackerView } from './components/TrackerView';
 import { WeeklyReportView } from './components/WeeklyReportView';
-import type { TimeSegment, TrackerSettings, TrackerState } from './types/tracker';
+import type { AutoSyncMode, OrgLocation, TimeSegment, TrackerSettings, TrackerState } from './types/tracker';
+import {
+  evaluatePerimeter,
+  type GeoFix,
+  getCurrentGeoPosition,
+  isGeolocationSupported,
+  mapGeoError,
+} from './utils/geolocation';
+import { sendAppNotification } from './utils/notifications';
 import {
   buildCSVContent,
+  buildJSONBackup,
   buildWeeklySummaryText,
   getDefaultState,
+  getStatsInRange,
+  getTodayRange,
+  getWeekBounds,
+  hasTodayActivity,
   loadTrackerState,
+  parseJSONBackup,
   saveTrackerState,
+  toDateInputValue,
 } from './utils/timeCalc';
 
 type TabKey = 'tracker' | 'report' | 'logs';
@@ -25,6 +46,7 @@ export default function App() {
   // Modals
   const [arrivalModalOpen, setArrivalModalOpen] = useState(false);
   const [windowModalOpen, setWindowModalOpen] = useState(false);
+  const [orgLocModalOpen, setOrgLocModalOpen] = useState(false);
   const [logEditorOpen, setLogEditorOpen] = useState(false);
   const [editingSegment, setEditingSegment] = useState<TimeSegment | null>(null);
   const [confirmState, setConfirmState] = useState<{
@@ -43,16 +65,26 @@ export default function App() {
 
   // Toast
   const [toastMsg, setToastMsg] = useState<string | null>(null);
-
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
-  };
+  }, []);
 
   useEffect(() => {
     if (!toastMsg) return;
-    const t = setTimeout(() => setToastMsg(null), 2600);
+    const t = setTimeout(() => setToastMsg(null), 2800);
     return () => clearTimeout(t);
   }, [toastMsg]);
+
+  // Geolocation Auto-Detect State
+  const [geoStatus, setGeoStatus] = useState<'idle' | 'watching' | 'error'>('idle');
+  const [geoError, setGeoError] = useState<string | null>(null);
+  const [geoFix, setGeoFix] = useState<GeoFix | null>(null);
+  const [dismissedAction, setDismissedAction] = useState<'enter' | 'exit' | null>(null);
+
+  // Notification de-duplication refs
+  const notifiedTripStartRef = useRef<number | null>(null);
+  const notifiedEodDateRef = useRef<string | null>(null);
+  const notifiedWeekStartRef = useRef<number | null>(null);
 
   // Persist every state transition
   useEffect(() => {
@@ -74,7 +106,7 @@ export default function App() {
     };
   }, []);
 
-  const closeActiveSegment = (prev: TrackerState, endMs: number): TimeSegment[] => {
+  const closeActiveSegment = useCallback((prev: TrackerState, endMs: number): TimeSegment[] => {
     if ((prev.currentState === 'inside' || prev.currentState === 'outside') && prev.sessionStart) {
       const startMs = Math.min(prev.sessionStart, endMs);
       if (endMs - startMs < 1000) return prev.segments;
@@ -88,11 +120,230 @@ export default function App() {
       return [newSeg, ...prev.segments].sort((a, b) => b.start - a.start);
     }
     return prev.segments;
+  }, []);
+
+  // Handle URL ?action=toggle | inside | outside (for QR Door Check-In & PWA Shortcuts)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const action = params.get('action');
+    if (!action) return;
+
+    const ts = Date.now();
+    if (action === 'inside' || action === 'outside' || action === 'toggle') {
+      setState((prev) => {
+        const target =
+          action === 'toggle'
+            ? prev.currentState === 'inside'
+              ? 'outside'
+              : 'inside'
+            : action;
+
+        if (prev.currentState === target) {
+          return prev;
+        }
+        return {
+          ...prev,
+          segments: closeActiveSegment(prev, ts),
+          currentState: target,
+          sessionStart: ts,
+          currentNote: target === 'outside' ? 'Quick Check-Out' : '',
+        };
+      });
+      showToast(
+        action === 'inside'
+          ? 'Checked in Inside via shortcut.'
+          : action === 'outside'
+            ? 'Checked out Outside via shortcut.'
+            : 'Status toggled via quick check-in.'
+      );
+    }
+
+    const cleanUrl = `${window.location.pathname}${window.location.hash}`;
+    window.history.replaceState({}, document.title, cleanUrl);
+  }, [closeActiveSegment, showToast]);
+
+  // Evaluate perimeter whenever geoFix or orgLocation changes
+  const perimeter =
+    geoFix && state.settings.orgLocation
+      ? evaluatePerimeter(geoFix, state.settings.orgLocation)
+      : null;
+
+  const expectedAction: 'enter' | 'exit' | null = (() => {
+    if (!state.settings.autoDetectEnabled || !state.settings.orgLocation || !perimeter) {
+      return null;
+    }
+    if (perimeter.isInside && (state.currentState === 'off' || state.currentState === 'outside')) {
+      return 'enter';
+    }
+    if (!perimeter.isInside && state.currentState === 'inside') {
+      return 'exit';
+    }
+    return null;
+  })();
+
+  // Clear dismissed flag if expected transition changes (e.g., user physically moves back across boundary)
+  useEffect(() => {
+    if (!expectedAction || expectedAction !== dismissedAction) {
+      if (expectedAction === null && dismissedAction !== null) {
+        setDismissedAction(null);
+      }
+    }
+  }, [expectedAction, dismissedAction]);
+
+  // Auto-Switch mode if user chose 'auto'
+  useEffect(() => {
+    if (!expectedAction || state.settings.autoSyncMode !== 'auto') return;
+    const ts = Date.now();
+    setNow(ts);
+    setState((prev) => {
+      if (expectedAction === 'enter' && prev.currentState !== 'inside') {
+        const resuming = hasTodayActivity(prev, ts);
+        showToast(resuming ? 'Auto-Detected arrival: Resumed inside.' : 'Auto-Detected arrival: Checked in.');
+        return {
+          ...prev,
+          segments: closeActiveSegment(prev, ts),
+          currentState: 'inside',
+          sessionStart: ts,
+          currentNote: '',
+        };
+      }
+      if (expectedAction === 'exit' && prev.currentState === 'inside') {
+        showToast('Auto-Detected exit: Switched to Going Outside.');
+        return {
+          ...prev,
+          segments: closeActiveSegment(prev, ts),
+          currentState: 'outside',
+          sessionStart: ts,
+          currentNote: 'Auto-Detected Exit',
+        };
+      }
+      return prev;
+    });
+  }, [expectedAction, state.settings.autoSyncMode, closeActiveSegment, showToast]);
+
+  // Geolocation API watcher when Auto-Detect is enabled
+  useEffect(() => {
+    if (!state.settings.autoDetectEnabled || !state.settings.orgLocation) {
+      setGeoStatus('idle');
+      setGeoError(null);
+      return;
+    }
+
+    if (!isGeolocationSupported()) {
+      setGeoStatus('error');
+      setGeoError('Geolocation is not supported on this browser.');
+      return;
+    }
+
+    setGeoStatus('watching');
+    setGeoError(null);
+
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        setGeoStatus('watching');
+        setGeoError(null);
+        setGeoFix({
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          accuracy: Math.round(pos.coords.accuracy || 0),
+          timestamp: pos.timestamp || Date.now(),
+        });
+      },
+      (err) => {
+        setGeoStatus('error');
+        setGeoError(mapGeoError(err));
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 15000,
+        maximumAge: 20000,
+      }
+    );
+
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+    };
+  }, [state.settings.autoDetectEnabled, state.settings.orgLocation]);
+
+  const handleRefreshGeo = async () => {
+    setDismissedAction(null);
+    try {
+      const fix = await getCurrentGeoPosition();
+      setGeoStatus('watching');
+      setGeoError(null);
+      setGeoFix(fix);
+      showToast(`Location updated (±${fix.accuracy}m).`);
+    } catch (err) {
+      setGeoStatus('error');
+      setGeoError(err instanceof Error ? err.message : 'Unable to refresh GPS.');
+    }
   };
+
+  // Notifications watcher: Outside duration alert, End-of-day reminder, 80% weekly limit warning
+  useEffect(() => {
+    // 1. Outside duration alert
+    if (
+      state.settings.outsideAlertEnabled &&
+      state.currentState === 'outside' &&
+      state.sessionStart !== null
+    ) {
+      const elapsedMin = (now - state.sessionStart) / 60000;
+      if (
+        elapsedMin >= state.settings.outsideAlertMinutes &&
+        notifiedTripStartRef.current !== state.sessionStart
+      ) {
+        notifiedTripStartRef.current = state.sessionStart;
+        void sendAppNotification(
+          'Outside Time Limit Reached',
+          `You have been outside for ${state.settings.outsideAlertMinutes} minutes.`,
+          'threshold-outside-limit'
+        );
+      }
+    }
+
+    // 2. End-of-day reminder
+    if (state.settings.endOfDayReminderEnabled && state.currentState !== 'off') {
+      const { startMs } = getTodayRange(now);
+      const [eh, em] = state.settings.thresholdEnd.split(':').map(Number);
+      const reminderAt = new Date(startMs);
+      reminderAt.setHours(eh || 18, (em || 30) + 15, 0, 0);
+      const todayKey = toDateInputValue(now);
+
+      if (
+        state.sessionStart &&
+        state.sessionStart >= startMs &&
+        now >= reminderAt.getTime() &&
+        notifiedEodDateRef.current !== todayKey
+      ) {
+        notifiedEodDateRef.current = todayKey;
+        void sendAppNotification(
+          'Still Clocked In?',
+          'Org closing hours have passed. Tap Leave for the Day if your shift is complete.',
+          'threshold-eod-reminder'
+        );
+      }
+    }
+
+    // 3. Weekly 80% outside limit warning
+    if (state.settings.weeklyLimitWarningEnabled && state.settings.goalMode === 'outside_limit') {
+      const { startMs, endMs } = getWeekBounds(0, state.settings.weekStart, now);
+      const wkStats = getStatsInRange(state, startMs, endMs, state.settings.thresholdEnabled, now);
+      const goalMs = Math.max(0.5, state.settings.weeklyGoalHours) * 3600000;
+      if (wkStats.outsideMs / goalMs >= 0.8 && notifiedWeekStartRef.current !== startMs) {
+        notifiedWeekStartRef.current = startMs;
+        void sendAppNotification(
+          'Weekly Outside Allowance at 80%',
+          'You have used 80% of your weekly outside time limit.',
+          'threshold-weekly-limit'
+        );
+      }
+    }
+  }, [now, state]);
 
   const handlePrimaryAction = (note: string) => {
     const ts = Date.now();
     setNow(ts);
+    setDismissedAction(null);
     setState((prev) => {
       if (prev.currentState === 'off') {
         return {
@@ -111,7 +362,6 @@ export default function App() {
           currentNote: note,
         };
       }
-      // prev.currentState === 'outside' -> back inside
       return {
         ...prev,
         segments: closeActiveSegment(prev, ts),
@@ -122,9 +372,21 @@ export default function App() {
     });
   };
 
+  const handleAcceptAutoDetectPrompt = () => {
+    if (!expectedAction) return;
+    if (expectedAction === 'enter' && state.currentState !== 'inside') {
+      handlePrimaryAction('');
+      showToast('Status synced: Inside Org.');
+    } else if (expectedAction === 'exit' && state.currentState === 'inside') {
+      handlePrimaryAction('Auto-Detected Exit');
+      showToast('Status synced: Going Outside.');
+    }
+  };
+
   const handleEndDay = () => {
     const ts = Date.now();
     setNow(ts);
+    setDismissedAction(null);
     setState((prev) => ({
       ...prev,
       segments: closeActiveSegment(prev, ts),
@@ -184,12 +446,31 @@ export default function App() {
     setWindowModalOpen(false);
   };
 
+  const handleSaveOrgLocation = (
+    orgLocation: OrgLocation | null,
+    autoDetectEnabled: boolean,
+    autoSyncMode: AutoSyncMode
+  ) => {
+    setDismissedAction(null);
+    setState((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        orgLocation,
+        autoDetectEnabled,
+        autoSyncMode,
+      },
+    }));
+    setOrgLocModalOpen(false);
+    showToast(orgLocation ? 'Organization coordinates saved.' : 'Organization coordinates cleared.');
+  };
+
   const handleSaveSettings = (partial: Partial<TrackerSettings>) => {
     setState((prev) => ({
       ...prev,
       settings: { ...prev.settings, ...partial },
     }));
-    showToast('Weekly goal settings saved.');
+    showToast('Settings saved.');
   };
 
   const handleSaveSegment = (seg: TimeSegment) => {
@@ -265,6 +546,58 @@ export default function App() {
     showToast('CSV report downloaded.');
   };
 
+  const handleExportJSON = () => {
+    const json = buildJSONBackup(state);
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `threshold-backup-${toDateInputValue(Date.now())}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('JSON backup downloaded.');
+  };
+
+  const handleImportJSON = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const result = parseJSONBackup(String(reader.result || ''));
+        setState((prev) => ({
+          ...prev,
+          segments: result.segments,
+          settings: result.settings || prev.settings,
+        }));
+        showToast(`Restored ${result.segments.length} recorded sessions.`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Unable to read backup file.');
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const handleCopyShortcutLink = async (action: 'toggle' | 'inside' | 'outside') => {
+    const url = `${window.location.origin}/?action=${action}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast(`Copied ${action} link for QR code or bookmark.`);
+    } catch {
+      showToast(`Shortcut path: /?action=${action}`);
+    }
+  };
+
+  const autoDetectInfo: AutoDetectInfo = {
+    status: geoStatus,
+    errorMessage: geoError,
+    fix: geoFix,
+    distanceMeters: perimeter ? perimeter.distanceMeters : null,
+    isInsidePerimeter: perimeter ? perimeter.isInside : null,
+    promptAction:
+      state.settings.autoSyncMode === 'prompt' && expectedAction && expectedAction !== dismissedAction
+        ? expectedAction
+        : null,
+  };
+
   const navItems: Array<{ key: TabKey; label: string; Icon: typeof Clock }> = [
     { key: 'tracker', label: 'Tracker', Icon: Clock },
     { key: 'report', label: 'Weekly Report', Icon: BarChart3 },
@@ -316,10 +649,19 @@ export default function App() {
           <TrackerView
             state={state}
             now={now}
+            autoDetect={autoDetectInfo}
             onPrimaryAction={handlePrimaryAction}
             onEndDay={handleEndDay}
             onOpenArrivalModal={() => setArrivalModalOpen(true)}
             onOpenWindowModal={() => setWindowModalOpen(true)}
+            onOpenOrgLocationModal={() => setOrgLocModalOpen(true)}
+            onToggleAutoDetect={(enabled) => {
+              setDismissedAction(null);
+              handleSaveSettings({ autoDetectEnabled: enabled });
+            }}
+            onRefreshGeo={handleRefreshGeo}
+            onAcceptAutoDetectPrompt={handleAcceptAutoDetectPrompt}
+            onDismissAutoDetectPrompt={() => setDismissedAction(expectedAction)}
             onCloseOvernightAtThreshold={handleCloseOvernightAtThreshold}
           />
         )}
@@ -338,6 +680,7 @@ export default function App() {
           <LogsAndSettingsView
             state={state}
             onSaveSettings={handleSaveSettings}
+            onOpenOrgLocationModal={() => setOrgLocModalOpen(true)}
             onAddSegment={() => {
               setEditingSegment(null);
               setLogEditorOpen(true);
@@ -348,6 +691,9 @@ export default function App() {
             }}
             onDeleteSegment={handleDeleteSegment}
             onClearAll={handleClearAll}
+            onExportJSON={handleExportJSON}
+            onImportJSON={handleImportJSON}
+            onCopyShortcutLink={handleCopyShortcutLink}
           />
         )}
       </main>
@@ -403,6 +749,14 @@ export default function App() {
         end={state.settings.thresholdEnd}
         onClose={() => setWindowModalOpen(false)}
         onSave={handleUpdateThreshold}
+      />
+      <OrgLocationModal
+        open={orgLocModalOpen}
+        orgLocation={state.settings.orgLocation}
+        autoDetectEnabled={state.settings.autoDetectEnabled}
+        autoSyncMode={state.settings.autoSyncMode}
+        onClose={() => setOrgLocModalOpen(false)}
+        onSave={handleSaveOrgLocation}
       />
       <LogEditorModal
         open={logEditorOpen}

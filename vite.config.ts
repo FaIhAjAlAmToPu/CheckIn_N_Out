@@ -23,6 +23,22 @@ export default defineConfig(() => {
           display: 'standalone',
           start_url: '/',
           scope: '/',
+          shortcuts: [
+            {
+              name: 'Back Inside Org',
+              short_name: 'Inside',
+              description: 'Check back inside your organization',
+              url: '/?action=inside',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192' }],
+            },
+            {
+              name: 'Going Outside',
+              short_name: 'Outside',
+              description: 'Check out when stepping outside',
+              url: '/?action=outside',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192' }],
+            },
+          ],
           icons: [
             {
               src: '/pwa-192x192.png',

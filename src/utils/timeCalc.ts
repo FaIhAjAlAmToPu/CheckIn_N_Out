@@ -1,4 +1,4 @@
-import type { RangeStats, TimeSegment, TrackerState } from '../types/tracker';
+import type { OrgLocation, RangeStats, TimeSegment, TrackerSettings, TrackerState } from '../types/tracker';
 
 export const STORAGE_KEY = 'org_inout_tracker_v3';
 const LEGACY_KEYS = ['org_inout_tracker_v2', 'org_inout_tracker_v1'];
@@ -6,20 +6,84 @@ const LEGACY_KEYS = ['org_inout_tracker_v2', 'org_inout_tracker_v1'];
 export const DEFAULT_THRESHOLD_START = '08:00';
 export const DEFAULT_THRESHOLD_END = '18:30';
 
+export function getDefaultSettings(): TrackerSettings {
+  return {
+    goalMode: 'inside_target',
+    weeklyGoalHours: 40,
+    weekStart: 1,
+    thresholdEnabled: true,
+    thresholdStart: DEFAULT_THRESHOLD_START,
+    thresholdEnd: DEFAULT_THRESHOLD_END,
+    orgLocation: null,
+    autoDetectEnabled: false,
+    autoSyncMode: 'prompt',
+    outsideAlertEnabled: false,
+    outsideAlertMinutes: 30,
+    endOfDayReminderEnabled: false,
+    weeklyLimitWarningEnabled: true,
+  };
+}
+
 export function getDefaultState(): TrackerState {
   return {
     currentState: 'off',
     sessionStart: null,
     currentNote: '',
     segments: [],
-    settings: {
-      goalMode: 'inside_target',
-      weeklyGoalHours: 40,
-      weekStart: 1,
-      thresholdEnabled: true,
-      thresholdStart: DEFAULT_THRESHOLD_START,
-      thresholdEnd: DEFAULT_THRESHOLD_END,
-    },
+    settings: getDefaultSettings(),
+  };
+}
+
+function sanitizeOrgLocation(raw: unknown): OrgLocation | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as Record<string, unknown>;
+  if (typeof o.lat !== 'number' || typeof o.lng !== 'number') return null;
+  if (Number.isNaN(o.lat) || Number.isNaN(o.lng)) return null;
+  return {
+    lat: o.lat,
+    lng: o.lng,
+    radiusMeters: typeof o.radiusMeters === 'number' && o.radiusMeters >= 20 ? o.radiusMeters : 100,
+    label: typeof o.label === 'string' && o.label.trim() ? o.label.trim() : 'Organization',
+  };
+}
+
+function sanitizeSettings(raw: unknown): TrackerSettings {
+  const defaults = getDefaultSettings();
+  if (!raw || typeof raw !== 'object') return defaults;
+  const s = raw as Record<string, unknown>;
+  return {
+    goalMode: ['inside_target', 'outside_limit', 'outside_target'].includes(String(s.goalMode))
+      ? (s.goalMode as TrackerSettings['goalMode'])
+      : defaults.goalMode,
+    weeklyGoalHours:
+      typeof s.weeklyGoalHours === 'number' && s.weeklyGoalHours > 0
+        ? s.weeklyGoalHours
+        : defaults.weeklyGoalHours,
+    weekStart: typeof s.weekStart === 'number' ? s.weekStart : defaults.weekStart,
+    thresholdEnabled:
+      typeof s.thresholdEnabled === 'boolean' ? s.thresholdEnabled : defaults.thresholdEnabled,
+    thresholdStart:
+      typeof s.thresholdStart === 'string' && s.thresholdStart ? s.thresholdStart : defaults.thresholdStart,
+    thresholdEnd:
+      typeof s.thresholdEnd === 'string' && s.thresholdEnd ? s.thresholdEnd : defaults.thresholdEnd,
+    orgLocation: sanitizeOrgLocation(s.orgLocation),
+    autoDetectEnabled:
+      typeof s.autoDetectEnabled === 'boolean' ? s.autoDetectEnabled : defaults.autoDetectEnabled,
+    autoSyncMode: s.autoSyncMode === 'auto' ? 'auto' : 'prompt',
+    outsideAlertEnabled:
+      typeof s.outsideAlertEnabled === 'boolean' ? s.outsideAlertEnabled : defaults.outsideAlertEnabled,
+    outsideAlertMinutes:
+      typeof s.outsideAlertMinutes === 'number' && s.outsideAlertMinutes >= 1
+        ? s.outsideAlertMinutes
+        : defaults.outsideAlertMinutes,
+    endOfDayReminderEnabled:
+      typeof s.endOfDayReminderEnabled === 'boolean'
+        ? s.endOfDayReminderEnabled
+        : defaults.endOfDayReminderEnabled,
+    weeklyLimitWarningEnabled:
+      typeof s.weeklyLimitWarningEnabled === 'boolean'
+        ? s.weeklyLimitWarningEnabled
+        : defaults.weeklyLimitWarningEnabled,
   };
 }
 
@@ -33,16 +97,7 @@ export function loadTrackerState(): TrackerState {
         sessionStart: typeof p.sessionStart === 'number' ? p.sessionStart : null,
         currentNote: typeof p.currentNote === 'string' ? p.currentNote : '',
         segments: Array.isArray(p.segments) ? p.segments : [],
-        settings: {
-          goalMode: ['inside_target', 'outside_limit', 'outside_target'].includes(p.settings?.goalMode)
-            ? p.settings.goalMode
-            : 'inside_target',
-          weeklyGoalHours: typeof p.settings?.weeklyGoalHours === 'number' ? p.settings.weeklyGoalHours : 40,
-          weekStart: typeof p.settings?.weekStart === 'number' ? p.settings.weekStart : 1,
-          thresholdEnabled: p.settings?.thresholdEnabled ?? true,
-          thresholdStart: p.settings?.thresholdStart || DEFAULT_THRESHOLD_START,
-          thresholdEnd: p.settings?.thresholdEnd || DEFAULT_THRESHOLD_END,
-        },
+        settings: sanitizeSettings(p.settings),
       };
     }
 
@@ -56,14 +111,7 @@ export function loadTrackerState(): TrackerState {
           sessionStart: old.sessionStart || null,
           currentNote: old.currentNote || '',
           segments: Array.isArray(old.segments) ? old.segments : [],
-          settings: {
-            goalMode: old.settings?.goalMode || 'inside_target',
-            weeklyGoalHours: old.settings?.weeklyGoalHours ?? 40,
-            weekStart: old.settings?.weekStart ?? 1,
-            thresholdEnabled: true,
-            thresholdStart: DEFAULT_THRESHOLD_START,
-            thresholdEnd: DEFAULT_THRESHOLD_END,
-          },
+          settings: sanitizeSettings(old.settings),
         };
       }
       const migratedSegs: TimeSegment[] = Array.isArray(old.logs)
@@ -81,12 +129,8 @@ export function loadTrackerState(): TrackerState {
         currentNote: old.activeNote || '',
         segments: migratedSegs,
         settings: {
-          goalMode: 'inside_target',
-          weeklyGoalHours: 40,
-          weekStart: old.settings?.weekStart ?? 1,
-          thresholdEnabled: true,
-          thresholdStart: DEFAULT_THRESHOLD_START,
-          thresholdEnd: DEFAULT_THRESHOLD_END,
+          ...getDefaultSettings(),
+          weekStart: typeof old.settings?.weekStart === 'number' ? old.settings.weekStart : 1,
         },
       };
     }
@@ -232,6 +276,42 @@ export function getWeekBounds(
   return { startMs: start.getTime(), endMs: end.getTime(), startDate: start };
 }
 
+export function getWeeklyPacingHint(
+  metricMs: number,
+  goalMs: number,
+  goalMode: TrackerSettings['goalMode'],
+  weekStartMs: number,
+  weekEndMs: number,
+  now: number = Date.now()
+): string | null {
+  if (goalMode === 'outside_limit') {
+    const ratio = metricMs / goalMs;
+    if (ratio >= 0.8 && ratio <= 1) {
+      return `${Math.round(ratio * 100)}% of weekly outside allowance used — pace carefully.`;
+    }
+    return null;
+  }
+
+  if (metricMs >= goalMs) return null;
+  const remainingMs = goalMs - metricMs;
+  const todayStart = new Date(now);
+  todayStart.setHours(0, 0, 0, 0);
+
+  // Count remaining weekdays (Mon-Fri) including today from today through weekEndMs
+  let remainingWorkdays = 0;
+  const cur = new Date(Math.max(todayStart.getTime(), weekStartMs));
+  while (cur.getTime() < weekEndMs) {
+    const dow = cur.getDay();
+    if (dow !== 0 && dow !== 6) remainingWorkdays++;
+    cur.setDate(cur.getDate() + 1);
+  }
+  if (remainingWorkdays <= 0) {
+    const daysLeft = Math.max(1, Math.ceil((weekEndMs - todayStart.getTime()) / 86400000));
+    return `Need ~${formatHuman(remainingMs / daysLeft)}/day over ${daysLeft} remaining day${daysLeft === 1 ? '' : 's'}.`;
+  }
+  return `Pace: ~${formatHuman(remainingMs / remainingWorkdays)}/weekday across ${remainingWorkdays} remaining weekday${remainingWorkdays === 1 ? '' : 's'}.`;
+}
+
 export function formatHMS(ms: number): string {
   const totalSec = Math.max(0, Math.floor(ms / 1000));
   const h = String(Math.floor(totalSec / 3600)).padStart(2, '0');
@@ -301,10 +381,14 @@ export function buildWeeklySummaryText(
     (Math.abs(raw.insideMs - counted.insideMs) >= 60000 ||
       Math.abs(raw.outsideMs - counted.outsideMs) >= 60000)
   ) {
-    lines.push(`Total Recorded (All Hours): Inside ${formatHuman(raw.insideMs)}, Outside ${formatHuman(raw.outsideMs)}`);
+    lines.push(
+      `Total Recorded (All Hours): Inside ${formatHuman(raw.insideMs)}, Outside ${formatHuman(raw.outsideMs)}`
+    );
   }
 
-  lines.push(`Weekly Goal: ${state.settings.weeklyGoalHours}h (${state.settings.goalMode.replace('_', ' ')})`);
+  lines.push(
+    `Weekly Goal: ${state.settings.weeklyGoalHours}h (${state.settings.goalMode.replace('_', ' ')})`
+  );
   return lines.join('\n');
 }
 
@@ -323,4 +407,52 @@ export function buildCSVContent(segments: TimeSegment[]): string {
     ].join(',');
   });
   return [header.join(','), ...rows].join('\n');
+}
+
+export function buildJSONBackup(state: TrackerState): string {
+  return JSON.stringify(
+    {
+      app: 'threshold-org-tracker',
+      version: 3,
+      exportedAt: new Date().toISOString(),
+      segments: state.segments,
+      settings: state.settings,
+    },
+    null,
+    2
+  );
+}
+
+export function parseJSONBackup(rawJson: string): {
+  segments: TimeSegment[];
+  settings?: TrackerSettings;
+} {
+  const parsed = JSON.parse(rawJson);
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.segments)) {
+    throw new Error('Invalid backup file: missing sessions list.');
+  }
+
+  const validSegments: TimeSegment[] = (parsed.segments as unknown[])
+    .filter(
+      (s): s is TimeSegment =>
+        !!s &&
+        typeof s === 'object' &&
+        ((s as TimeSegment).type === 'inside' || (s as TimeSegment).type === 'outside') &&
+        typeof (s as TimeSegment).start === 'number' &&
+        typeof (s as TimeSegment).end === 'number' &&
+        (s as TimeSegment).end > (s as TimeSegment).start
+    )
+    .map((s): TimeSegment => ({
+      id: typeof s.id === 'string' && s.id ? s.id : `${s.start}_${Math.random().toString(36).slice(2, 7)}`,
+      type: s.type,
+      start: s.start,
+      end: s.end,
+      note: typeof s.note === 'string' ? s.note : s.type === 'inside' ? 'Inside Org' : 'Outside',
+    }))
+    .sort((a, b) => b.start - a.start);
+
+  return {
+    segments: validSegments,
+    settings: parsed.settings ? sanitizeSettings(parsed.settings) : undefined,
+  };
 }

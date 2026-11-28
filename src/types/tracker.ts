@@ -2,6 +2,15 @@ export type PresenceState = 'off' | 'inside' | 'outside';
 
 export type GoalMode = 'inside_target' | 'outside_limit' | 'outside_target';
 
+export type AutoSyncMode = 'prompt' | 'auto';
+
+export interface OrgLocation {
+  lat: number;
+  lng: number;
+  radiusMeters: number;
+  label: string;
+}
+
 export interface TimeSegment {
   id: string;
   type: 'inside' | 'outside';
@@ -17,6 +26,15 @@ export interface TrackerSettings {
   thresholdEnabled: boolean;
   thresholdStart: string; // "HH:MM" 24h
   thresholdEnd: string;   // "HH:MM" 24h
+  // Geolocation Auto-Detect
+  orgLocation: OrgLocation | null;
+  autoDetectEnabled: boolean;
+  autoSyncMode: AutoSyncMode;
+  // Notifications & Alerts
+  outsideAlertEnabled: boolean;
+  outsideAlertMinutes: number;
+  endOfDayReminderEnabled: boolean;
+  weeklyLimitWarningEnabled: boolean;
 }
 
 export interface TrackerState {

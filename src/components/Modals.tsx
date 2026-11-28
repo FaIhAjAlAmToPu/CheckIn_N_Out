@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { X } from 'lucide-react';
-import type { TimeSegment } from '../types/tracker';
+import { Crosshair, MapPin, X } from 'lucide-react';
+import type { AutoSyncMode, OrgLocation, TimeSegment } from '../types/tracker';
+import { getCurrentGeoPosition } from '../utils/geolocation';
 import { DEFAULT_THRESHOLD_END, DEFAULT_THRESHOLD_START, toDateInputValue, toTimeInputValue } from '../utils/timeCalc';
 
 interface ArrivalModalProps {
@@ -499,3 +500,278 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
     </div>
   );
 };
+
+interface OrgLocationModalProps {
+  open: boolean;
+  orgLocation: OrgLocation | null;
+  autoDetectEnabled: boolean;
+  autoSyncMode: AutoSyncMode;
+  onClose: () => void;
+  onSave: (
+    location: OrgLocation | null,
+    autoDetectEnabled: boolean,
+    autoSyncMode: AutoSyncMode
+  ) => void;
+}
+
+const RADIUS_OPTIONS = [50, 100, 150, 250, 500];
+
+export const OrgLocationModal: React.FC<OrgLocationModalProps> = ({
+  open,
+  orgLocation,
+  autoDetectEnabled,
+  autoSyncMode,
+  onClose,
+  onSave,
+}) => {
+  const [label, setLabel] = useState('Main Office');
+  const [latStr, setLatStr] = useState('');
+  const [lngStr, setLngStr] = useState('');
+  const [radiusMeters, setRadiusMeters] = useState(100);
+  const [enableAuto, setEnableAuto] = useState(true);
+  const [syncMode, setSyncMode] = useState<AutoSyncMode>('prompt');
+  const [locating, setLocating] = useState(false);
+  const [accuracyHint, setAccuracyHint] = useState('');
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (open) {
+      setLabel(orgLocation?.label || 'Main Office');
+      setLatStr(orgLocation ? String(orgLocation.lat) : '');
+      setLngStr(orgLocation ? String(orgLocation.lng) : '');
+      setRadiusMeters(orgLocation?.radiusMeters || 100);
+      setEnableAuto(orgLocation ? autoDetectEnabled : true);
+      setSyncMode(autoSyncMode);
+      setAccuracyHint('');
+      setError('');
+    }
+  }, [open, orgLocation, autoDetectEnabled, autoSyncMode]);
+
+  if (!open) return null;
+
+  const handleUseCurrentLocation = async () => {
+    setLocating(true);
+    setError('');
+    setAccuracyHint('');
+    try {
+      const fix = await getCurrentGeoPosition();
+      setLatStr(fix.lat.toFixed(6));
+      setLngStr(fix.lng.toFixed(6));
+      setAccuracyHint(`Captured current GPS (±${fix.accuracy}m accuracy)`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to fetch current GPS location.');
+    } finally {
+      setLocating(false);
+    }
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const lat = parseFloat(latStr);
+    const lng = parseFloat(lngStr);
+    if (Number.isNaN(lat) || Number.isNaN(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+      setError('Enter valid coordinates or tap "Use My Current Location".');
+      return;
+    }
+    onSave(
+      {
+        lat,
+        lng,
+        radiusMeters,
+        label: label.trim() || 'Organization',
+      },
+      enableAuto,
+      syncMode
+    );
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 backdrop-blur-xs sm:items-center sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="org-loc-title"
+    >
+      <form
+        onSubmit={handleSubmit}
+        className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white p-6 pb-safe shadow-xl sm:rounded-2xl"
+      >
+        <div className="mx-auto mb-4 h-1.5 w-10 rounded-full bg-slate-200 sm:hidden" />
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <MapPin className="h-4 w-4 text-slate-700" aria-hidden="true" />
+            <h3 id="org-loc-title" className="text-base font-bold text-slate-900">
+              Organization Coordinates
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close modal"
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <p className="mt-1 text-xs leading-relaxed text-slate-600">
+          Saved privately on your device. Auto-Detect checks your browser GPS while the app is open and prompts you to sync when entering or leaving this radius.
+        </p>
+
+        <button
+          type="button"
+          onClick={handleUseCurrentLocation}
+          disabled={locating}
+          className="mt-4 flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl border border-slate-900 bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-slate-800 disabled:opacity-60"
+        >
+          <Crosshair className="h-4 w-4" aria-hidden="true" />
+          <span>{locating ? 'Reading Device GPS...' : 'Use My Current Location'}</span>
+        </button>
+
+        {accuracyHint && (
+          <p className="mt-2 text-xs font-medium text-emerald-700">{accuracyHint}</p>
+        )}
+
+        <div className="mt-4 space-y-3 border-t border-slate-100 pt-4">
+          <div>
+            <label htmlFor="org-loc-label" className="block text-xs font-semibold text-slate-700">
+              Place Name
+            </label>
+            <input
+              id="org-loc-label"
+              type="text"
+              value={label}
+              onChange={(e) => setLabel(e.target.value)}
+              placeholder="e.g., Main Office, Campus"
+              className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="org-lat" className="block text-xs font-semibold text-slate-700">
+                Latitude
+              </label>
+              <input
+                id="org-lat"
+                type="number"
+                step="any"
+                value={latStr}
+                onChange={(e) => {
+                  setLatStr(e.target.value);
+                  setError('');
+                }}
+                placeholder="37.422000"
+                className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs text-slate-900 tabular-nums"
+              />
+            </div>
+            <div>
+              <label htmlFor="org-lng" className="block text-xs font-semibold text-slate-700">
+                Longitude
+              </label>
+              <input
+                id="org-lng"
+                type="number"
+                step="any"
+                value={lngStr}
+                onChange={(e) => {
+                  setLngStr(e.target.value);
+                  setError('');
+                }}
+                placeholder="-122.084000"
+                className="mt-1 min-h-[42px] w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs text-slate-900 tabular-nums"
+              />
+            </div>
+          </div>
+
+          <div>
+            <span className="block text-xs font-semibold text-slate-700">Perimeter Radius</span>
+            <div className="mt-1.5 grid grid-cols-5 gap-1.5">
+              {RADIUS_OPTIONS.map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => setRadiusMeters(r)}
+                  className={`min-h-[38px] rounded-lg text-xs font-semibold tabular-nums transition-colors ${
+                    radiusMeters === r
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200/80'
+                  }`}
+                >
+                  {r}m
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between pt-1">
+            <label htmlFor="org-autodetect-enable" className="text-xs font-semibold text-slate-800">
+              Enable Auto-Detect on Tracker
+            </label>
+            <input
+              id="org-autodetect-enable"
+              type="checkbox"
+              checked={enableAuto}
+              onChange={(e) => setEnableAuto(e.target.checked)}
+              className="h-5 w-5 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+            />
+          </div>
+
+          {enableAuto && (
+            <div>
+              <span className="block text-xs font-semibold text-slate-700">When boundary crossed</span>
+              <div className="mt-1.5 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1">
+                <button
+                  type="button"
+                  onClick={() => setSyncMode('prompt')}
+                  className={`min-h-[38px] rounded-lg text-xs font-semibold transition-colors ${
+                    syncMode === 'prompt' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                  }`}
+                >
+                  Prompt to Sync
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSyncMode('auto')}
+                  className={`min-h-[38px] rounded-lg text-xs font-semibold transition-colors ${
+                    syncMode === 'auto' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                  }`}
+                >
+                  Auto-Switch
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {error && <p className="mt-2.5 text-xs font-medium text-red-600">{error}</p>}
+
+        <div className="mt-5 flex items-center gap-3">
+          {orgLocation && (
+            <button
+              type="button"
+              onClick={() => onSave(null, false, 'prompt')}
+              className="min-h-[44px] rounded-xl border border-red-200 px-3.5 py-2.5 text-xs font-semibold text-red-600 hover:bg-red-50"
+            >
+              Clear Pin
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[44px] flex-1 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            className="min-h-[44px] flex-1 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700"
+          >
+            Save Location
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+};
+
