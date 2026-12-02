@@ -1,14 +1,19 @@
 import React, { useState } from 'react';
-import { ChevronLeft, ChevronRight, Copy, Download, RotateCcw } from 'lucide-react';
+import { CalendarDays, ChevronLeft, ChevronRight, Copy, Download, RotateCcw } from 'lucide-react';
 import type { TrackerState } from '../types/tracker';
 import {
   DEFAULT_THRESHOLD_END,
   DEFAULT_THRESHOLD_START,
   formatDate,
   formatHuman,
+  formatWorkingDaysSummary,
   getStatsInRange,
   getWeekBounds,
   getWeeklyPacingHint,
+  getWeekScheduleSummary,
+  isExplicitOffDay,
+  isScheduledWorkday,
+  toDateInputValue,
 } from '../utils/timeCalc';
 
 interface WeeklyReportViewProps {
@@ -17,6 +22,8 @@ interface WeeklyReportViewProps {
   onUpdateThreshold: (enabled: boolean, start: string, end: string) => void;
   onCopySummary: (weekOffset: number) => void;
   onExportCSV: () => void;
+  onToggleOffDay: (dateKey: string) => void;
+  onOpenScheduleModal: () => void;
 }
 
 export const WeeklyReportView: React.FC<WeeklyReportViewProps> = ({
@@ -25,6 +32,8 @@ export const WeeklyReportView: React.FC<WeeklyReportViewProps> = ({
   onUpdateThreshold,
   onCopySummary,
   onExportCSV,
+  onToggleOffDay,
+  onOpenScheduleModal,
 }) => {
   const [weekOffset, setWeekOffset] = useState(0);
   const [timeError, setTimeError] = useState('');
@@ -90,9 +99,11 @@ export const WeeklyReportView: React.FC<WeeklyReportViewProps> = ({
     goalRight = `Target: ${formatHuman(goalMs)}`;
   }
 
+  const schedule = getWeekScheduleSummary(state.settings, metricMs, goalMs, startMs, endMs, now);
+
   const pacingHint =
     weekOffset === 0
-      ? getWeeklyPacingHint(metricMs, goalMs, mode, startMs, endMs, now)
+      ? getWeeklyPacingHint(metricMs, goalMs, state.settings, startMs, endMs, now)
       : null;
 
   // 7-day dataset
@@ -106,8 +117,14 @@ export const WeeklyReportView: React.FC<WeeklyReportViewProps> = ({
 
     const rawD = getStatsInRange(state, ds, de, false, now);
     const cntD = state.settings.thresholdEnabled ? getStatsInRange(state, ds, de, true, now) : rawD;
+    const dateKey = toDateInputValue(ds);
+    const isScheduled = isScheduledWorkday(ds, state.settings);
+    const isOff = isExplicitOffDay(ds, state.settings);
 
     return {
+      dateKey,
+      isScheduled,
+      isOff,
       shortDay: d.toLocaleDateString([], { weekday: 'short' }),
       fullDate: formatDate(ds),
       inMs: cntD.insideMs,
@@ -246,8 +263,18 @@ export const WeeklyReportView: React.FC<WeeklyReportViewProps> = ({
 
           {/* Weekly Goal Progress */}
           <div className="mt-5 border-t border-slate-100 pt-4">
-            <h2 className="text-xs font-semibold text-slate-500">Weekly Goal Progress</h2>
-            <p className={`mt-1 text-base font-bold ${goalTone}`}>{goalHeadline}</p>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-xs font-semibold text-slate-500">Weekly Goal Progress</h2>
+              <button
+                type="button"
+                onClick={onOpenScheduleModal}
+                className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-200/80"
+              >
+                <CalendarDays className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                <span>{formatWorkingDaysSummary(state.settings.workingDays, state.settings.weekStart)}</span>
+              </button>
+            </div>
+            <p className={`mt-1.5 text-base font-bold ${goalTone}`}>{goalHeadline}</p>
             <div className="mt-2.5 h-3 w-full overflow-hidden rounded-full bg-slate-100">
               <div
                 className={`h-full rounded-full transition-[width] duration-300 ${barColor}`}
@@ -258,8 +285,49 @@ export const WeeklyReportView: React.FC<WeeklyReportViewProps> = ({
               <span>{goalLeft}</span>
               <span>{goalRight}</span>
             </div>
+
+            {/* Daily Goal Average (automatically recalculates on Off Days) */}
+            <div className="mt-3 rounded-xl bg-slate-50 px-3.5 py-2.5">
+              {schedule.activeDaysInWeek > 0 ? (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-600">
+                      {mode === 'outside_limit' ? 'Daily Allowance Avg' : 'Daily Goal Avg'}
+                    </span>
+                    <span className="font-mono text-sm font-bold text-slate-900 tabular-nums">
+                      {formatHuman(schedule.adjustedDailyGoalMs)} / day
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
+                    {schedule.explicitOffDaysInWeek > 0 ? (
+                      <>
+                        <span className="font-semibold text-amber-700">
+                          Adjusted for {schedule.explicitOffDaysInWeek} off day
+                          {schedule.explicitOffDaysInWeek === 1 ? '' : 's'}
+                        </span>
+                        <span className="mx-1.5 text-slate-300" aria-hidden="true">·</span>
+                        <span>
+                          {schedule.activeDaysInWeek} of {schedule.scheduledDaysInWeek} workdays (base{' '}
+                          {formatHuman(schedule.baseDailyGoalMs)}/day)
+                        </span>
+                      </>
+                    ) : (
+                      <span>
+                        Across {schedule.activeDaysInWeek} scheduled workday
+                        {schedule.activeDaysInWeek === 1 ? '' : 's'} ({formatHuman(goalMs)} weekly)
+                      </span>
+                    )}
+                  </p>
+                </>
+              ) : (
+                <p className="text-xs font-medium text-amber-800">
+                  All {schedule.scheduledDaysInWeek} scheduled workdays are marked off this week.
+                </p>
+              )}
+            </div>
+
             {pacingHint && (
-              <p className="mt-2 text-xs font-medium text-slate-600">{pacingHint}</p>
+              <p className="mt-2.5 text-xs font-medium text-slate-600">{pacingHint}</p>
             )}
           </div>
         </section>
@@ -363,33 +431,71 @@ export const WeeklyReportView: React.FC<WeeklyReportViewProps> = ({
                     style={{ height: `${d.outMs > 0 ? Math.max(4, outH) : 2}%`, opacity: d.outMs > 0 ? 1 : 0.2 }}
                   />
                 </div>
-                <div className="mt-2 text-xs font-semibold text-slate-600">{d.shortDay}</div>
+                <div
+                  className={`mt-2 text-xs font-semibold ${
+                    !d.isScheduled || d.isOff ? 'text-slate-400' : 'text-slate-700'
+                  }`}
+                >
+                  {d.shortDay}
+                </div>
+                <div className="h-3.5 text-[10px] font-semibold text-amber-700">
+                  {d.isScheduled && d.isOff ? 'Off' : ''}
+                </div>
               </div>
             );
           })}
         </div>
 
         {/* Day-by-Day Table */}
-        <div className="mt-6 divide-y divide-slate-100 border-t border-slate-100">
+        <div className="mt-5 divide-y divide-slate-100 border-t border-slate-100">
           {days.map((d) => {
             const hasDiff =
               state.settings.thresholdEnabled &&
               (Math.abs(d.rawInMs - d.inMs) >= 60000 || Math.abs(d.rawOutMs - d.outMs) >= 60000);
             return (
-              <div key={d.fullDate} className="flex items-center justify-between py-3 text-sm">
-                <div className="font-semibold text-slate-800">{d.fullDate}</div>
-                <div className="text-right tabular-nums">
-                  <div className="text-xs font-semibold sm:text-sm">
-                    <span className="text-emerald-700">In: {formatHuman(d.inMs)}</span>
-                    <span className="mx-2 text-slate-300" aria-hidden="true">·</span>
-                    <span className="text-amber-700">Out: {formatHuman(d.outMs)}</span>
+              <div key={d.dateKey} className="flex items-center justify-between gap-3 py-3 text-sm">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-x-1.5 text-sm font-semibold text-slate-800">
+                    <span>{d.fullDate}</span>
+                    {!d.isScheduled ? (
+                      <>
+                        <span className="text-slate-300" aria-hidden="true">·</span>
+                        <span className="text-xs font-medium text-slate-400">Non-workday</span>
+                      </>
+                    ) : d.isOff ? (
+                      <>
+                        <span className="text-slate-300" aria-hidden="true">·</span>
+                        <span className="text-xs font-semibold text-amber-700">Off Day</span>
+                      </>
+                    ) : null}
                   </div>
-                  {hasDiff && (
-                    <div className="mt-0.5 text-[11px] text-slate-500">
-                      Recorded: In {formatHuman(d.rawInMs)} · Out {formatHuman(d.rawOutMs)}
+                  <div className="mt-0.5 tabular-nums">
+                    <div className="text-xs font-semibold">
+                      <span className="text-emerald-700">In: {formatHuman(d.inMs)}</span>
+                      <span className="mx-2 text-slate-300" aria-hidden="true">·</span>
+                      <span className="text-amber-700">Out: {formatHuman(d.outMs)}</span>
                     </div>
-                  )}
+                    {hasDiff && (
+                      <div className="mt-0.5 text-[11px] text-slate-500">
+                        Recorded: In {formatHuman(d.rawInMs)} · Out {formatHuman(d.rawOutMs)}
+                      </div>
+                    )}
+                  </div>
                 </div>
+
+                {d.isScheduled && (
+                  <button
+                    type="button"
+                    onClick={() => onToggleOffDay(d.dateKey)}
+                    className={`min-h-[36px] shrink-0 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+                      d.isOff
+                        ? 'bg-amber-50 text-amber-800 hover:bg-amber-100'
+                        : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                    }`}
+                  >
+                    {d.isOff ? 'Undo Off' : 'Mark Off'}
+                  </button>
+                )}
               </div>
             );
           })}

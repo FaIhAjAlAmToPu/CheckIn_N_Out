@@ -18,16 +18,16 @@ This document gives AI coding agents and contributors full architectural context
 | Path | Responsibility |
 | :--- | :--- |
 | `src/types/tracker.ts` | Canonical TypeScript types (`PresenceState`, `GoalMode`, `AutoSyncMode`, `OrgLocation`, `TimeSegment`, `TrackerSettings`, `TrackerState`, `RangeStats`). |
-| `src/utils/timeCalc.ts` | Persistence (`loadTrackerState`, `saveTrackerState`, `v1`/`v2` migration), interval overlap math (`overlapMs`, `getStatsInRange`), threshold window clamping (`getDayActiveWindow`), weekly bounds & pacing hints (`getWeekBounds`, `getWeeklyPacingHint`), formatting (`formatHMS`, `formatHuman`, `format12Hour`), and exports (`buildCSVContent`, `buildJSONBackup`, `parseJSONBackup`, `buildWeeklySummaryText`). |
+| `src/utils/timeCalc.ts` | Persistence (`loadTrackerState`, `saveTrackerState`, `v1`/`v2` migration), interval overlap math (`overlapMs`, `getStatsInRange`), threshold window clamping (`getDayActiveWindow`), schedule & off-day daily goal averaging (`getWeekScheduleSummary`), weekly bounds & pacing hints (`getWeekBounds`, `getWeeklyPacingHint`), formatting (`formatHMS`, `formatHuman`, `format12Hour`), and exports (`buildCSVContent`, `buildJSONBackup`, `parseJSONBackup`, `buildWeeklySummaryText`). |
 | `src/utils/geolocation.ts` | Browser Geolocation API wrappers (`getCurrentGeoPosition`, `mapGeoError`), `haversineDistanceMeters`, and `evaluatePerimeter`. |
 | `src/utils/notifications.ts` | Web `Notification` permission helpers and dispatch via active Service Worker registration (`registration.showNotification`) with `new Notification` fallback. |
 | `src/hooks/usePWAInstall.ts` | Captures `beforeinstallprompt`, detects `display-mode: standalone`, and detects iOS/iPadOS Safari. |
 | `src/hooks/useOnlineStatus.ts` | Tracks `navigator.onLine` for offline status feedback. |
 | `src/App.tsx` | Top-level state owner, 1-second timer tick + `visibilitychange` clock sync, URL query shortcut handler (`?action=toggle\|inside\|outside`), `navigator.geolocation.watchPosition` lifecycle, notification triggers, toast/modal orchestration, and responsive top/bottom navigation shell. |
-| `src/components/TrackerView.tsx` | Primary check-in/out hero timer, Auto-Detect perimeter status & sync prompt banner, overdue/end-of-day alert banners, quick reason selector, and live Today's Breakdown card. |
-| `src/components/WeeklyReportView.tsx` | Week navigator, interactive org hours filter (`From` / `To` + reset), goal progress bar + pacing hint, 4-KPI weekly summary, 7-day paired Inside/Outside bar chart, daily table, and Copy/CSV actions. |
-| `src/components/LogsAndSettingsView.tsx` | Weekly goal settings, notification/alert controls, geofence settings trigger, entrance QR shortcut links, JSON backup/restore, and full session log CRUD list. |
-| `src/components/Modals.tsx` | `ArrivalModal`, `WindowModal`, `LogEditorModal`, `ConfirmModal`, and `OrgLocationModal`. |
+| `src/components/TrackerView.tsx` | Primary check-in/out hero timer, Auto-Detect perimeter status & sync prompt banner, overdue/end-of-day alert banners, quick reason selector, today's off-day toggle, and live Today's Breakdown card. |
+| `src/components/WeeklyReportView.tsx` | Week navigator, interactive org hours filter (`From` / `To` + reset), goal progress bar + adjusted daily average & pacing hint, 4-KPI weekly summary, 7-day paired Inside/Outside bar chart, daily table with per-day off toggles, and Copy/CSV actions. |
+| `src/components/LogsAndSettingsView.tsx` | Weekly goal settings with Advanced Work Schedule (working weekdays + today off toggle), notification/alert controls, geofence settings trigger, entrance QR shortcut links, JSON backup/restore, and full session log CRUD list. |
+| `src/components/Modals.tsx` | `ArrivalModal`, `WindowModal`, `LogEditorModal`, `ConfirmModal`, `OrgLocationModal`, and `WorkScheduleModal`. |
 | `src/components/PWAInstallButton.tsx` | Header/settings install CTA (`Install App` on Chromium, guided modal on iOS Safari). |
 | `src/components/OfflineIndicator.tsx` | Offline banner shown only when `!isOnline`. |
 | `vite.config.ts` | Configures `VitePWA` (`registerType: 'autoUpdate'`, manifest, app `shortcuts`, Workbox font caching, `devOptions.enabled: true`) and asset copy plugin. |
@@ -72,6 +72,11 @@ In `App.tsx`, use refs (`notifiedTripStartRef`, `notifiedEodDateRef`, `notifiedW
 
 ### F. Storage Schema & Migrations
 * Always preserve backward compatibility in `loadTrackerState()` (`org_inout_tracker_v1`, `org_inout_tracker_v2`, `org_inout_tracker_v3`) and keep `sanitizeSettings()` defensive against partial/old JSON backups.
+
+### G. Custom Workdays, Off Days & Adjusted Daily Averages
+* `settings.workingDays` (`number[]`, `0`–`6`, default `[1, 2, 3, 4, 5]`) must always retain at least 1 working day (`sanitizeWorkingDays` + UI guards).
+* `settings.offDays` (`string[]`, `"YYYY-MM-DD"` local date strings) marks specific dates as off days. Only dates falling on a scheduled workday reduce `activeDaysInWeek` inside `getWeekScheduleSummary()`.
+* Marking an off day **never discards** logged hours on that date; it recalculates `adjustedDailyGoalMs = goalMs / activeDaysInWeek` and `remainingPaceMs` across remaining active workdays.
 
 ---
 

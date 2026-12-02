@@ -32,13 +32,15 @@
 * **End-of-Day Reminder:** Optional reminder 15 minutes after your closing threshold if you are still clocked in.
 * **Weekly Outside Limit Warning:** Optional alert when you reach 80% of your weekly outside allowance.
 
-### 5. Weekly Reports, Goal Pacing & Exports
+### 5. Weekly Reports, Custom Workdays, Off Days & Pacing
 * Navigate week-by-week (`Prev` / `Next`) with configurable week start day (**Monday**, **Sunday**, or **Saturday**).
+* **Custom Working Weekdays (Advanced Schedule):** Pick any combination of working weekdays (1–7 days) with quick presets (`Mon–Fri`, `Sun–Thu`, `Mon–Thu`, `Mon–Sat`) in **Logs & Goals -> Advanced Work Schedule** or directly from the **Weekly Report**.
+* **Off Days & Recalculated Daily Average Goal:** Mark Today as an **Off Day** from the Tracker (or toggle any scheduled workday off in the **Weekly Report**) for holidays or leave. Threshold keeps your weekly target intact and automatically calculates and displays your **new Daily Goal Avg** across the remaining active workdays (for example, `40h` over 5 days = `8h/day`, or `10h/day` with 1 off day and `13h 20m/day` with 2 off days).
 * Three weekly goal modes:
   1. **Reach Inside Hours** (e.g., `40h/week` inside)
   2. **Stay Under Outside Limit** (e.g., max `5h/week` outside)
   3. **Reach Outside / Field Hours** (e.g., `10h/week` field visits)
-* Includes **Weekly Pacing Hints** (e.g., average hours needed per remaining weekday), a **7-day Inside vs. Outside paired bar chart**, and a **day-by-day breakdown table**.
+* Includes **Weekly Pacing Hints** across your remaining active workdays, a **7-day Inside vs. Outside paired bar chart**, and a **day-by-day breakdown table**.
 * Export via **Copy Summary** (clipboard text for Slack/WhatsApp) or **Download CSV**.
 
 ### 6. Quick Entrance QR Links, PWA Shortcuts & JSON Backup

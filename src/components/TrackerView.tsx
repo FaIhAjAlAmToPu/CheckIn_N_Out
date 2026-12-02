@@ -18,10 +18,16 @@ import {
   formatHMS,
   formatHuman,
   formatTime,
+  formatWorkingDaysSummary,
   getStatsInRange,
   getTodayRange,
+  getWeekBounds,
+  getWeekScheduleSummary,
   hasTodayActivity,
+  isExplicitOffDay,
   isNowWithinThreshold,
+  isScheduledWorkday,
+  toDateInputValue,
 } from '../utils/timeCalc';
 
 export interface AutoDetectInfo {
@@ -47,6 +53,8 @@ interface TrackerViewProps {
   onAcceptAutoDetectPrompt: () => void;
   onDismissAutoDetectPrompt: () => void;
   onCloseOvernightAtThreshold: () => void;
+  onToggleOffDay: (dateKey: string) => void;
+  onOpenScheduleModal: () => void;
 }
 
 const QUICK_REASONS = ['Lunch / Break', 'Client / Field', 'Personal'];
@@ -65,6 +73,8 @@ export const TrackerView: React.FC<TrackerViewProps> = ({
   onAcceptAutoDetectPrompt,
   onDismissAutoDetectPrompt,
   onCloseOvernightAtThreshold,
+  onToggleOffDay,
+  onOpenScheduleModal,
 }) => {
   const [noteInput, setNoteInput] = useState('');
 
@@ -119,6 +129,26 @@ export const TrackerView: React.FC<TrackerViewProps> = ({
 
   const todayCompletedSegments = state.segments.filter(
     (seg) => seg.end >= startMs && seg.start < endMs
+  );
+
+  const todayKey = toDateInputValue(now);
+  const todayScheduled = isScheduledWorkday(now, state.settings);
+  const todayIsOff = isExplicitOffDay(now, state.settings);
+  const weekBounds = getWeekBounds(0, state.settings.weekStart, now);
+  const rawWeekStats = getStatsInRange(state, weekBounds.startMs, weekBounds.endMs, false, now);
+  const countedWeekStats = state.settings.thresholdEnabled
+    ? getStatsInRange(state, weekBounds.startMs, weekBounds.endMs, true, now)
+    : rawWeekStats;
+  const weekGoalMs = Math.max(0.5, state.settings.weeklyGoalHours || 1) * 3600000;
+  const weekMetricMs =
+    state.settings.goalMode === 'inside_target' ? countedWeekStats.insideMs : countedWeekStats.outsideMs;
+  const weekSchedule = getWeekScheduleSummary(
+    state.settings,
+    weekMetricMs,
+    weekGoalMs,
+    weekBounds.startMs,
+    weekBounds.endMs,
+    now
   );
 
   const orgLoc = state.settings.orgLocation;
@@ -280,7 +310,9 @@ export const TrackerView: React.FC<TrackerViewProps> = ({
                 <>
                   {alreadyActiveToday
                     ? `Total inside today: ${formatHuman(rawToday.insideMs)} · Tap below if returning`
-                    : 'Tap below when you arrive at your organization'}
+                    : todayIsOff && todayScheduled
+                      ? 'Today is marked as an Off Day · Tap below if working today'
+                      : 'Tap below when you arrive at your organization'}
                 </>
               )}
             </p>
@@ -536,9 +568,71 @@ export const TrackerView: React.FC<TrackerViewProps> = ({
           </div>
         </div>
 
+        {/* Today's Schedule & Off-Day Toggle */}
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-100 pt-4">
+          <div className="min-w-0 text-xs">
+            {!todayScheduled ? (
+              <div className="text-slate-600">
+                <span className="font-semibold text-slate-800">Scheduled non-workday</span>
+                <span className="mx-1.5 text-slate-300" aria-hidden="true">·</span>
+                <span>{formatWorkingDaysSummary(state.settings.workingDays, state.settings.weekStart)}</span>
+              </div>
+            ) : todayIsOff ? (
+              <div className="text-amber-800">
+                <span className="font-semibold">Off Day today</span>
+                <span className="mx-1.5 text-amber-300" aria-hidden="true">·</span>
+                <span>
+                  {weekSchedule.activeDaysInWeek > 0
+                    ? `New avg: ${formatHuman(weekSchedule.adjustedDailyGoalMs)}/day (${weekSchedule.activeDaysInWeek} active)`
+                    : 'All workdays marked off this week'}
+                </span>
+              </div>
+            ) : (
+              <div className="text-slate-600">
+                <span className="font-semibold text-slate-800">
+                  {state.settings.goalMode === 'outside_limit'
+                    ? `Daily allowance avg: ${formatHuman(weekSchedule.adjustedDailyGoalMs)}`
+                    : `Daily goal avg: ${formatHuman(weekSchedule.adjustedDailyGoalMs)}`}
+                </span>
+                {weekSchedule.explicitOffDaysInWeek > 0 && (
+                  <>
+                    <span className="mx-1.5 text-slate-300" aria-hidden="true">·</span>
+                    <span className="text-amber-700">
+                      Adjusted ({weekSchedule.explicitOffDaysInWeek} off day
+                      {weekSchedule.explicitOffDaysInWeek === 1 ? '' : 's'})
+                    </span>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+
+          {todayScheduled ? (
+            <button
+              type="button"
+              onClick={() => onToggleOffDay(todayKey)}
+              className={`min-h-[36px] shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                todayIsOff
+                  ? 'bg-amber-600 text-white hover:bg-amber-700'
+                  : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              {todayIsOff ? 'Restore Workday' : 'Mark Off Day'}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenScheduleModal}
+              className="min-h-[36px] shrink-0 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Edit Weekdays
+            </button>
+          )}
+        </div>
+
         {/* Today's Completed Activity List */}
         {todayCompletedSegments.length > 0 && (
-          <div className="mt-5 border-t border-slate-100 pt-4">
+          <div className="mt-4 border-t border-slate-100 pt-4">
             <h3 className="text-xs font-semibold text-slate-500">Today&apos;s Activity</h3>
             <div className="mt-2 divide-y divide-slate-100">
               {todayCompletedSegments.slice(0, 5).map((seg) => (

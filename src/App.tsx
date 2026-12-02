@@ -7,6 +7,7 @@ import {
   LogEditorModal,
   OrgLocationModal,
   WindowModal,
+  WorkScheduleModal,
 } from './components/Modals';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
@@ -47,6 +48,7 @@ export default function App() {
   const [arrivalModalOpen, setArrivalModalOpen] = useState(false);
   const [windowModalOpen, setWindowModalOpen] = useState(false);
   const [orgLocModalOpen, setOrgLocModalOpen] = useState(false);
+  const [scheduleModalOpen, setScheduleModalOpen] = useState(false);
   const [logEditorOpen, setLogEditorOpen] = useState(false);
   const [editingSegment, setEditingSegment] = useState<TimeSegment | null>(null);
   const [confirmState, setConfirmState] = useState<{
@@ -473,6 +475,37 @@ export default function App() {
     showToast('Settings saved.');
   };
 
+  const handleToggleOffDay = (dateKey: string) => {
+    const currentlyOff = state.settings.offDays.includes(dateKey);
+    setState((prev) => {
+      const exists = prev.settings.offDays.includes(dateKey);
+      const nextOffDays = exists
+        ? prev.settings.offDays.filter((d) => d !== dateKey)
+        : [...prev.settings.offDays, dateKey].sort();
+      return {
+        ...prev,
+        settings: { ...prev.settings, offDays: nextOffDays },
+      };
+    });
+    showToast(
+      currentlyOff
+        ? 'Restored as a working day.'
+        : 'Marked as an Off Day — daily goal average updated.'
+    );
+  };
+
+  const handleSaveSchedule = (workingDays: number[]) => {
+    setState((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        workingDays: [...workingDays].sort((a, b) => a - b),
+      },
+    }));
+    setScheduleModalOpen(false);
+    showToast('Working weekdays updated.');
+  };
+
   const handleSaveSegment = (seg: TimeSegment) => {
     setState((prev) => {
       const exists = prev.segments.some((s) => s.id === seg.id);
@@ -663,6 +696,8 @@ export default function App() {
             onAcceptAutoDetectPrompt={handleAcceptAutoDetectPrompt}
             onDismissAutoDetectPrompt={() => setDismissedAction(expectedAction)}
             onCloseOvernightAtThreshold={handleCloseOvernightAtThreshold}
+            onToggleOffDay={handleToggleOffDay}
+            onOpenScheduleModal={() => setScheduleModalOpen(true)}
           />
         )}
 
@@ -673,6 +708,8 @@ export default function App() {
             onUpdateThreshold={handleUpdateThreshold}
             onCopySummary={handleCopySummary}
             onExportCSV={handleExportCSV}
+            onToggleOffDay={handleToggleOffDay}
+            onOpenScheduleModal={() => setScheduleModalOpen(true)}
           />
         )}
 
@@ -680,6 +717,7 @@ export default function App() {
           <LogsAndSettingsView
             state={state}
             onSaveSettings={handleSaveSettings}
+            onToggleOffDay={handleToggleOffDay}
             onOpenOrgLocationModal={() => setOrgLocModalOpen(true)}
             onAddSegment={() => {
               setEditingSegment(null);
@@ -757,6 +795,13 @@ export default function App() {
         autoSyncMode={state.settings.autoSyncMode}
         onClose={() => setOrgLocModalOpen(false)}
         onSave={handleSaveOrgLocation}
+      />
+      <WorkScheduleModal
+        open={scheduleModalOpen}
+        workingDays={state.settings.workingDays}
+        weekStart={state.settings.weekStart}
+        onClose={() => setScheduleModalOpen(false)}
+        onSave={handleSaveSchedule}
       />
       <LogEditorModal
         open={logEditorOpen}

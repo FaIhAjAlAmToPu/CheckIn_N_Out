@@ -23,6 +23,8 @@ export interface TrackerSettings {
   goalMode: GoalMode;
   weeklyGoalHours: number;
   weekStart: number; // 0 = Sun, 1 = Mon, 6 = Sat
+  workingDays: number[]; // Array of weekday numbers 0 (Sun) - 6 (Sat)
+  offDays: string[];     // Array of "YYYY-MM-DD" dates marked as off days
   thresholdEnabled: boolean;
   thresholdStart: string; // "HH:MM" 24h
   thresholdEnd: string;   // "HH:MM" 24h

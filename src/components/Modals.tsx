@@ -1,8 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { Crosshair, MapPin, X } from 'lucide-react';
+import { CalendarDays, Crosshair, MapPin, X } from 'lucide-react';
 import type { AutoSyncMode, OrgLocation, TimeSegment } from '../types/tracker';
 import { getCurrentGeoPosition } from '../utils/geolocation';
-import { DEFAULT_THRESHOLD_END, DEFAULT_THRESHOLD_START, toDateInputValue, toTimeInputValue } from '../utils/timeCalc';
+import {
+  DEFAULT_THRESHOLD_END,
+  DEFAULT_THRESHOLD_START,
+  formatWorkingDaysSummary,
+  getOrderedWeekdays,
+  toDateInputValue,
+  toTimeInputValue,
+  WEEKDAY_SHORT,
+} from '../utils/timeCalc';
 
 interface ArrivalModalProps {
   open: boolean;
@@ -774,4 +782,174 @@ export const OrgLocationModal: React.FC<OrgLocationModalProps> = ({
     </div>
   );
 };
+
+interface WorkScheduleModalProps {
+  open: boolean;
+  workingDays: number[];
+  weekStart: number;
+  onClose: () => void;
+  onSave: (workingDays: number[]) => void;
+}
+
+const SCHEDULE_PRESETS: Array<{ label: string; days: number[] }> = [
+  { label: 'Mon–Fri', days: [1, 2, 3, 4, 5] },
+  { label: 'Sun–Thu', days: [0, 1, 2, 3, 4] },
+  { label: 'Mon–Thu', days: [1, 2, 3, 4] },
+  { label: 'Mon–Sat', days: [1, 2, 3, 4, 5, 6] },
+];
+
+export const WorkScheduleModal: React.FC<WorkScheduleModalProps> = ({
+  open,
+  workingDays,
+  weekStart,
+  onClose,
+  onSave,
+}) => {
+  const [selectedDays, setSelectedDays] = useState<number[]>(workingDays);
+  const [hint, setHint] = useState('');
+
+  useEffect(() => {
+    if (open) {
+      setSelectedDays([...workingDays].sort((a, b) => a - b));
+      setHint('');
+    }
+  }, [open, workingDays]);
+
+  if (!open) return null;
+
+  const orderedDays = getOrderedWeekdays(weekStart);
+
+  const toggleDay = (dow: number) => {
+    setHint('');
+    setSelectedDays((prev) => {
+      if (prev.includes(dow)) {
+        if (prev.length <= 1) {
+          setHint('Keep at least 1 working day selected.');
+          return prev;
+        }
+        return prev.filter((d) => d !== dow);
+      }
+      return [...prev, dow].sort((a, b) => a - b);
+    });
+  };
+
+  const applyPreset = (days: number[]) => {
+    setHint('');
+    setSelectedDays([...days].sort((a, b) => a - b));
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (selectedDays.length === 0) return;
+    onSave(selectedDays);
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 backdrop-blur-xs sm:items-center sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="work-schedule-title"
+    >
+      <form
+        onSubmit={handleSubmit}
+        className="w-full max-w-md rounded-t-3xl bg-white p-6 pb-safe shadow-xl sm:rounded-2xl"
+      >
+        <div className="mx-auto mb-4 h-1.5 w-10 rounded-full bg-slate-200 sm:hidden" />
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <CalendarDays className="h-4 w-4 text-slate-700" aria-hidden="true" />
+            <h3 id="work-schedule-title" className="text-base font-bold text-slate-900">
+              Working Weekdays
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close modal"
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <p className="mt-1 text-xs leading-relaxed text-slate-600">
+          Pick the days you normally work each week. Your weekly goal will average across these days (minus any specific off days).
+        </p>
+
+        <div className="mt-4">
+          <span className="block text-xs font-semibold text-slate-700">Quick Presets</span>
+          <div className="mt-1.5 grid grid-cols-4 gap-1.5">
+            {SCHEDULE_PRESETS.map((preset) => {
+              const active =
+                preset.days.length === selectedDays.length &&
+                preset.days.every((d) => selectedDays.includes(d));
+              return (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => applyPreset(preset.days)}
+                  className={`min-h-[38px] rounded-lg px-2 text-xs font-semibold transition-colors ${
+                    active
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200/80'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="mt-4">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-semibold text-slate-700">Custom Days</span>
+            <span className="font-medium text-slate-500">
+              {formatWorkingDaysSummary(selectedDays, weekStart)}
+            </span>
+          </div>
+          <div className="mt-2 grid grid-cols-7 gap-1.5">
+            {orderedDays.map((dow) => {
+              const selected = selectedDays.includes(dow);
+              return (
+                <button
+                  key={dow}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => toggleDay(dow)}
+                  className={`min-h-[44px] rounded-xl text-xs font-bold transition-colors ${
+                    selected
+                      ? 'bg-slate-900 text-white'
+                      : 'border border-slate-200 bg-white text-slate-500 hover:bg-slate-50'
+                  }`}
+                >
+                  {WEEKDAY_SHORT[dow]}
+                </button>
+              );
+            })}
+          </div>
+          {hint && <p className="mt-2 text-xs font-medium text-amber-700">{hint}</p>}
+        </div>
+
+        <div className="mt-5 grid grid-cols-2 gap-3">
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[44px] rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            className="min-h-[44px] rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
+          >
+            Save Schedule
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+};
+
 

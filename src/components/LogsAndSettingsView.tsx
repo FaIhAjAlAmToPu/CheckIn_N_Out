@@ -1,6 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
+  CalendarDays,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Download,
   MapPin,
@@ -15,12 +18,23 @@ import {
   getNotificationPermission,
   requestAppNotificationPermission,
 } from '../utils/notifications';
-import { formatDate, formatHuman, formatTime } from '../utils/timeCalc';
+import {
+  formatDate,
+  formatHuman,
+  formatTime,
+  formatWorkingDaysSummary,
+  getOrderedWeekdays,
+  isExplicitOffDay,
+  isScheduledWorkday,
+  toDateInputValue,
+  WEEKDAY_SHORT,
+} from '../utils/timeCalc';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface LogsAndSettingsViewProps {
   state: TrackerState;
   onSaveSettings: (settings: Partial<TrackerSettings>) => void;
+  onToggleOffDay: (dateKey: string) => void;
   onOpenOrgLocationModal: () => void;
   onAddSegment: () => void;
   onEditSegment: (seg: TimeSegment) => void;
@@ -32,10 +46,17 @@ interface LogsAndSettingsViewProps {
 }
 
 const ALERT_PRESETS = [15, 30, 45, 60];
+const SCHEDULE_PRESETS: Array<{ label: string; days: number[] }> = [
+  { label: 'Mon–Fri', days: [1, 2, 3, 4, 5] },
+  { label: 'Sun–Thu', days: [0, 1, 2, 3, 4] },
+  { label: 'Mon–Thu', days: [1, 2, 3, 4] },
+  { label: 'Mon–Sat', days: [1, 2, 3, 4, 5, 6] },
+];
 
 export const LogsAndSettingsView: React.FC<LogsAndSettingsViewProps> = ({
   state,
   onSaveSettings,
+  onToggleOffDay,
   onOpenOrgLocationModal,
   onAddSegment,
   onEditSegment,
@@ -48,6 +69,8 @@ export const LogsAndSettingsView: React.FC<LogsAndSettingsViewProps> = ({
   const [goalMode, setGoalMode] = useState<GoalMode>(state.settings.goalMode);
   const [goalHours, setGoalHours] = useState(String(state.settings.weeklyGoalHours));
   const [weekStart, setWeekStart] = useState(String(state.settings.weekStart));
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [scheduleHint, setScheduleHint] = useState('');
   const [customAlertMins, setCustomAlertMins] = useState(String(state.settings.outsideAlertMinutes));
   const [notifPerm, setNotifPerm] = useState(() => getNotificationPermission());
   const [error, setError] = useState('');
@@ -157,6 +180,149 @@ export const LogsAndSettingsView: React.FC<LogsAndSettingsViewProps> = ({
                 <option value="0">Sunday</option>
                 <option value="6">Saturday</option>
               </select>
+            </div>
+
+            {/* Advanced Work Schedule (Weekdays + Today Off-Day) */}
+            <div className="border-t border-slate-100 pt-3">
+              <button
+                type="button"
+                aria-expanded={advancedOpen}
+                onClick={() => setAdvancedOpen((o) => !o)}
+                className="flex min-h-[40px] w-full items-center justify-between gap-2 rounded-xl px-1 py-1 text-left text-xs font-semibold text-slate-800 hover:text-slate-950"
+              >
+                <span className="flex items-center gap-1.5">
+                  <CalendarDays className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                  <span>Advanced Work Schedule</span>
+                </span>
+                <span className="flex items-center gap-1.5 text-slate-500">
+                  <span>{formatWorkingDaysSummary(state.settings.workingDays, Number(weekStart))}</span>
+                  {advancedOpen ? (
+                    <ChevronUp className="h-4 w-4" aria-hidden="true" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                  )}
+                </span>
+              </button>
+
+              {advancedOpen && (
+                <div className="mt-3 space-y-3 rounded-xl bg-slate-50 p-3.5">
+                  <div>
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-slate-700">Working Weekdays</span>
+                      <span className="text-[11px] text-slate-500">
+                        {state.settings.workingDays.length} day
+                        {state.settings.workingDays.length === 1 ? '' : 's'}/wk
+                      </span>
+                    </div>
+
+                    <div className="mt-2 grid grid-cols-4 gap-1.5">
+                      {SCHEDULE_PRESETS.map((preset) => {
+                        const active =
+                          preset.days.length === state.settings.workingDays.length &&
+                          preset.days.every((d) => state.settings.workingDays.includes(d));
+                        return (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            onClick={() => {
+                              setScheduleHint('');
+                              onSaveSettings({ workingDays: [...preset.days].sort((a, b) => a - b) });
+                            }}
+                            className={`min-h-[34px] rounded-lg px-2 text-[11px] font-semibold transition-colors ${
+                              active
+                                ? 'bg-slate-900 text-white'
+                                : 'bg-white text-slate-700 hover:bg-slate-100'
+                            }`}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="mt-2 grid grid-cols-7 gap-1">
+                      {getOrderedWeekdays(Number(weekStart)).map((dow) => {
+                        const selected = state.settings.workingDays.includes(dow);
+                        return (
+                          <button
+                            key={dow}
+                            type="button"
+                            aria-pressed={selected}
+                            onClick={() => {
+                              setScheduleHint('');
+                              if (selected) {
+                                if (state.settings.workingDays.length <= 1) {
+                                  setScheduleHint('Keep at least 1 working day selected.');
+                                  return;
+                                }
+                                onSaveSettings({
+                                  workingDays: state.settings.workingDays.filter((d) => d !== dow),
+                                });
+                              } else {
+                                onSaveSettings({
+                                  workingDays: [...state.settings.workingDays, dow].sort((a, b) => a - b),
+                                });
+                              }
+                            }}
+                            className={`min-h-[40px] rounded-lg text-[11px] font-bold transition-colors ${
+                              selected
+                                ? 'bg-slate-900 text-white'
+                                : 'border border-slate-200 bg-white text-slate-500 hover:bg-slate-100'
+                            }`}
+                          >
+                            {WEEKDAY_SHORT[dow]}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {scheduleHint && (
+                      <p className="mt-1.5 text-[11px] font-medium text-amber-700">{scheduleHint}</p>
+                    )}
+                  </div>
+
+                  {/* Quick Today Off-Day toggle */}
+                  {(() => {
+                    const nowMs = Date.now();
+                    const todayKey = toDateInputValue(nowMs);
+                    const todayScheduled = isScheduledWorkday(nowMs, state.settings);
+                    const todayOff = isExplicitOffDay(nowMs, state.settings);
+                    return (
+                      <div className="border-t border-slate-200/70 pt-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-slate-800">
+                              Today ({formatDate(nowMs)})
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              {!todayScheduled
+                                ? 'Scheduled non-workday'
+                                : todayOff
+                                  ? 'Marked as Off Day · daily avg adjusted'
+                                  : 'Mark off if taking leave or holiday'}
+                            </div>
+                          </div>
+                          {todayScheduled && (
+                            <button
+                              type="button"
+                              onClick={() => onToggleOffDay(todayKey)}
+                              className={`min-h-[36px] shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                                todayOff
+                                  ? 'bg-amber-600 text-white hover:bg-amber-700'
+                                  : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                              }`}
+                            >
+                              {todayOff ? 'Restore Workday' : 'Mark Off Day'}
+                            </button>
+                          )}
+                        </div>
+                        <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
+                          You can also toggle off days for any date in the Weekly Report tab to recalculate that week&apos;s daily goal average.
+                        </p>
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
             </div>
           </div>
 

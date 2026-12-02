@@ -6,11 +6,15 @@ const LEGACY_KEYS = ['org_inout_tracker_v2', 'org_inout_tracker_v1'];
 export const DEFAULT_THRESHOLD_START = '08:00';
 export const DEFAULT_THRESHOLD_END = '18:30';
 
+export const DEFAULT_WORKING_DAYS = [1, 2, 3, 4, 5]; // Mon - Fri
+
 export function getDefaultSettings(): TrackerSettings {
   return {
     goalMode: 'inside_target',
     weeklyGoalHours: 40,
     weekStart: 1,
+    workingDays: [...DEFAULT_WORKING_DAYS],
+    offDays: [],
     thresholdEnabled: true,
     thresholdStart: DEFAULT_THRESHOLD_START,
     thresholdEnd: DEFAULT_THRESHOLD_END,
@@ -47,6 +51,23 @@ function sanitizeOrgLocation(raw: unknown): OrgLocation | null {
   };
 }
 
+function sanitizeWorkingDays(raw: unknown): number[] {
+  if (!Array.isArray(raw)) return [...DEFAULT_WORKING_DAYS];
+  const unique = Array.from(
+    new Set(
+      raw.filter((d): d is number => typeof d === 'number' && Number.isInteger(d) && d >= 0 && d <= 6)
+    )
+  ).sort((a, b) => a - b);
+  return unique.length > 0 ? unique : [...DEFAULT_WORKING_DAYS];
+}
+
+function sanitizeOffDays(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return Array.from(
+    new Set(raw.filter((d): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)))
+  ).sort();
+}
+
 function sanitizeSettings(raw: unknown): TrackerSettings {
   const defaults = getDefaultSettings();
   if (!raw || typeof raw !== 'object') return defaults;
@@ -60,6 +81,8 @@ function sanitizeSettings(raw: unknown): TrackerSettings {
         ? s.weeklyGoalHours
         : defaults.weeklyGoalHours,
     weekStart: typeof s.weekStart === 'number' ? s.weekStart : defaults.weekStart,
+    workingDays: sanitizeWorkingDays(s.workingDays),
+    offDays: sanitizeOffDays(s.offDays),
     thresholdEnabled:
       typeof s.thresholdEnabled === 'boolean' ? s.thresholdEnabled : defaults.thresholdEnabled,
     thresholdStart:
@@ -276,15 +299,118 @@ export function getWeekBounds(
   return { startMs: start.getTime(), endMs: end.getTime(), startDate: start };
 }
 
+export const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+export const WEEKDAY_FULL = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+] as const;
+
+export function getOrderedWeekdays(weekStartDay: number): number[] {
+  return Array.from({ length: 7 }, (_, i) => (weekStartDay + i) % 7);
+}
+
+export function formatWorkingDaysSummary(workingDays: number[], weekStartDay: number = 1): string {
+  const ordered = getOrderedWeekdays(weekStartDay).filter((d) => workingDays.includes(d));
+  if (ordered.length === 0) return 'No workdays';
+  if (ordered.length === 7) return 'Every day (7d)';
+
+  // Check if contiguous in the ordered week view
+  const indices = ordered.map((d) => (d - weekStartDay + 7) % 7);
+  const isContiguous = indices.every((val, idx) => idx === 0 || val === indices[idx - 1] + 1);
+
+  if (isContiguous && ordered.length >= 3) {
+    return `${WEEKDAY_SHORT[ordered[0]]}–${WEEKDAY_SHORT[ordered[ordered.length - 1]]} (${ordered.length}d)`;
+  }
+  return `${ordered.map((d) => WEEKDAY_SHORT[d]).join(', ')} (${ordered.length}d)`;
+}
+
+export function isScheduledWorkday(ms: number, settings: TrackerSettings): boolean {
+  return settings.workingDays.includes(new Date(ms).getDay());
+}
+
+export function isExplicitOffDay(ms: number, settings: TrackerSettings): boolean {
+  return settings.offDays.includes(toDateInputValue(ms));
+}
+
+export interface WeekScheduleSummary {
+  scheduledDaysInWeek: number;
+  explicitOffDaysInWeek: number;
+  activeDaysInWeek: number;
+  remainingActiveDays: number;
+  baseDailyGoalMs: number;
+  adjustedDailyGoalMs: number;
+  remainingPaceMs: number | null;
+}
+
+export function getWeekScheduleSummary(
+  settings: TrackerSettings,
+  metricMs: number,
+  goalMs: number,
+  weekStartMs: number,
+  weekEndMs: number,
+  now: number = Date.now()
+): WeekScheduleSummary {
+  const workingSet = new Set(settings.workingDays);
+  const offSet = new Set(settings.offDays);
+
+  const todayStart = new Date(now);
+  todayStart.setHours(0, 0, 0, 0);
+  const todayStartMs = todayStart.getTime();
+
+  let scheduledDaysInWeek = 0;
+  let explicitOffDaysInWeek = 0;
+  let remainingActiveDays = 0;
+
+  const cur = new Date(weekStartMs);
+  cur.setHours(0, 0, 0, 0);
+  while (cur.getTime() < weekEndMs) {
+    const dayMs = cur.getTime();
+    const dow = cur.getDay();
+    const dateKey = toDateInputValue(dayMs);
+    if (workingSet.has(dow)) {
+      scheduledDaysInWeek++;
+      if (offSet.has(dateKey)) {
+        explicitOffDaysInWeek++;
+      } else if (dayMs >= todayStartMs) {
+        remainingActiveDays++;
+      }
+    }
+    cur.setDate(cur.getDate() + 1);
+  }
+
+  const activeDaysInWeek = Math.max(0, scheduledDaysInWeek - explicitOffDaysInWeek);
+  const baseDailyGoalMs = scheduledDaysInWeek > 0 ? goalMs / scheduledDaysInWeek : 0;
+  const adjustedDailyGoalMs = activeDaysInWeek > 0 ? goalMs / activeDaysInWeek : 0;
+  const remainingPaceMs =
+    settings.goalMode !== 'outside_limit' && metricMs < goalMs && remainingActiveDays > 0
+      ? (goalMs - metricMs) / remainingActiveDays
+      : null;
+
+  return {
+    scheduledDaysInWeek,
+    explicitOffDaysInWeek,
+    activeDaysInWeek,
+    remainingActiveDays,
+    baseDailyGoalMs,
+    adjustedDailyGoalMs,
+    remainingPaceMs,
+  };
+}
+
 export function getWeeklyPacingHint(
   metricMs: number,
   goalMs: number,
-  goalMode: TrackerSettings['goalMode'],
+  settings: TrackerSettings,
   weekStartMs: number,
   weekEndMs: number,
   now: number = Date.now()
 ): string | null {
-  if (goalMode === 'outside_limit') {
+  if (settings.goalMode === 'outside_limit') {
     const ratio = metricMs / goalMs;
     if (ratio >= 0.8 && ratio <= 1) {
       return `${Math.round(ratio * 100)}% of weekly outside allowance used — pace carefully.`;
@@ -293,23 +419,21 @@ export function getWeeklyPacingHint(
   }
 
   if (metricMs >= goalMs) return null;
+
+  const summary = getWeekScheduleSummary(settings, metricMs, goalMs, weekStartMs, weekEndMs, now);
+  if (summary.activeDaysInWeek === 0) {
+    return 'All scheduled workdays are marked as off days this week.';
+  }
+
   const remainingMs = goalMs - metricMs;
+  if (summary.remainingActiveDays > 0 && summary.remainingPaceMs !== null) {
+    return `Pace: ~${formatHuman(summary.remainingPaceMs)}/day across ${summary.remainingActiveDays} remaining workday${summary.remainingActiveDays === 1 ? '' : 's'}.`;
+  }
+
   const todayStart = new Date(now);
   todayStart.setHours(0, 0, 0, 0);
-
-  // Count remaining weekdays (Mon-Fri) including today from today through weekEndMs
-  let remainingWorkdays = 0;
-  const cur = new Date(Math.max(todayStart.getTime(), weekStartMs));
-  while (cur.getTime() < weekEndMs) {
-    const dow = cur.getDay();
-    if (dow !== 0 && dow !== 6) remainingWorkdays++;
-    cur.setDate(cur.getDate() + 1);
-  }
-  if (remainingWorkdays <= 0) {
-    const daysLeft = Math.max(1, Math.ceil((weekEndMs - todayStart.getTime()) / 86400000));
-    return `Need ~${formatHuman(remainingMs / daysLeft)}/day over ${daysLeft} remaining day${daysLeft === 1 ? '' : 's'}.`;
-  }
-  return `Pace: ~${formatHuman(remainingMs / remainingWorkdays)}/weekday across ${remainingWorkdays} remaining weekday${remainingWorkdays === 1 ? '' : 's'}.`;
+  const daysLeft = Math.max(1, Math.ceil((weekEndMs - todayStart.getTime()) / 86400000));
+  return `No scheduled workdays left — need ${formatHuman(remainingMs)} (~${formatHuman(remainingMs / daysLeft)}/day over ${daysLeft} calendar day${daysLeft === 1 ? '' : 's'}).`;
 }
 
 export function formatHMS(ms: number): string {
@@ -368,6 +492,10 @@ export function buildWeeklySummaryText(
     ? `${format12Hour(state.settings.thresholdStart)} - ${format12Hour(state.settings.thresholdEnd)}`
     : 'All Hours';
 
+  const goalMs = Math.max(0.5, state.settings.weeklyGoalHours || 1) * 3600000;
+  const metricMs = state.settings.goalMode === 'inside_target' ? counted.insideMs : counted.outsideMs;
+  const schedule = getWeekScheduleSummary(state.settings, metricMs, goalMs, startMs, endMs, now);
+
   const lines = [
     `Threshold — Weekly In/Out Report`,
     `Period: ${formatDate(startMs)} - ${formatDate(endMs - 1)}`,
@@ -389,6 +517,15 @@ export function buildWeeklySummaryText(
   lines.push(
     `Weekly Goal: ${state.settings.weeklyGoalHours}h (${state.settings.goalMode.replace('_', ' ')})`
   );
+  if (schedule.activeDaysInWeek > 0) {
+    const offNote =
+      schedule.explicitOffDaysInWeek > 0
+        ? ` (${schedule.explicitOffDaysInWeek} off day${schedule.explicitOffDaysInWeek === 1 ? '' : 's'})`
+        : '';
+    lines.push(
+      `Daily Goal Avg: ${formatHuman(schedule.adjustedDailyGoalMs)}/day across ${schedule.activeDaysInWeek} active day${schedule.activeDaysInWeek === 1 ? '' : 's'}${offNote}`
+    );
+  }
   return lines.join('\n');
 }
 
