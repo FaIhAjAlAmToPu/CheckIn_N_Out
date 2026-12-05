@@ -46,11 +46,13 @@ interface LogsAndSettingsViewProps {
 }
 
 const ALERT_PRESETS = [15, 30, 45, 60];
+const EOD_PRESETS = [0, 15, 30];
+const WEEKLY_WARN_PRESETS = [50, 75, 80, 90];
 const SCHEDULE_PRESETS: Array<{ label: string; days: number[] }> = [
-  { label: 'Mon–Fri', days: [1, 2, 3, 4, 5] },
+  { label: 'Sat–Wed', days: [0, 1, 2, 3, 6] },
   { label: 'Sun–Thu', days: [0, 1, 2, 3, 4] },
+  { label: 'Mon–Fri', days: [1, 2, 3, 4, 5] },
   { label: 'Mon–Thu', days: [1, 2, 3, 4] },
-  { label: 'Mon–Sat', days: [1, 2, 3, 4, 5, 6] },
 ];
 
 export const LogsAndSettingsView: React.FC<LogsAndSettingsViewProps> = ({
@@ -72,16 +74,35 @@ export const LogsAndSettingsView: React.FC<LogsAndSettingsViewProps> = ({
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [scheduleHint, setScheduleHint] = useState('');
   const [customAlertMins, setCustomAlertMins] = useState(String(state.settings.outsideAlertMinutes));
+  const [customEodMins, setCustomEodMins] = useState(String(state.settings.endOfDayReminderMinutes));
+  const [customWarnPct, setCustomWarnPct] = useState(String(state.settings.weeklyLimitWarningPercent));
   const [notifPerm, setNotifPerm] = useState(() => getNotificationPermission());
   const [error, setError] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setGoalMode(state.settings.goalMode);
+  }, [state.settings.goalMode]);
+
+  useEffect(() => {
     setGoalHours(String(state.settings.weeklyGoalHours));
+  }, [state.settings.weeklyGoalHours]);
+
+  useEffect(() => {
     setWeekStart(String(state.settings.weekStart));
+  }, [state.settings.weekStart]);
+
+  useEffect(() => {
     setCustomAlertMins(String(state.settings.outsideAlertMinutes));
-  }, [state.settings]);
+  }, [state.settings.outsideAlertMinutes]);
+
+  useEffect(() => {
+    setCustomEodMins(String(state.settings.endOfDayReminderMinutes));
+  }, [state.settings.endOfDayReminderMinutes]);
+
+  useEffect(() => {
+    setCustomWarnPct(String(state.settings.weeklyLimitWarningPercent));
+  }, [state.settings.weeklyLimitWarningPercent]);
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -120,6 +141,18 @@ export const LogsAndSettingsView: React.FC<LogsAndSettingsViewProps> = ({
     onSaveSettings({ outsideAlertMinutes: clamped });
   };
 
+  const handleEodMinutesChange = (val: number) => {
+    const clamped = Math.max(0, Math.min(240, Math.round(val)));
+    setCustomEodMins(String(clamped));
+    onSaveSettings({ endOfDayReminderMinutes: clamped });
+  };
+
+  const handleWarnPercentChange = (val: number) => {
+    const clamped = Math.max(1, Math.min(100, Math.round(val)));
+    setCustomWarnPct(String(clamped));
+    onSaveSettings({ weeklyLimitWarningPercent: clamped });
+  };
+
   return (
     <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
       {/* LEFT: SETTINGS, ALERTS, LOCATION, BACKUP */}
@@ -142,7 +175,7 @@ export const LogsAndSettingsView: React.FC<LogsAndSettingsViewProps> = ({
                 onChange={(e) => setGoalMode(e.target.value as GoalMode)}
                 className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
               >
-                <option value="inside_target">Reach Inside Hours (e.g., 40h/week in org)</option>
+                <option value="inside_target">Reach Inside Hours (e.g., 36h/week in org)</option>
                 <option value="outside_limit">Stay Under Outside Limit (e.g., max 5h/week away)</option>
                 <option value="outside_target">Reach Outside / Field Hours (e.g., 10h/week field)</option>
               </select>
@@ -173,12 +206,20 @@ export const LogsAndSettingsView: React.FC<LogsAndSettingsViewProps> = ({
               <select
                 id="week-start-select"
                 value={weekStart}
-                onChange={(e) => setWeekStart(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setWeekStart(next);
+                  onSaveSettings({ weekStart: Number(next) });
+                }}
                 className="mt-1 min-h-[44px] w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900"
               >
-                <option value="1">Monday</option>
-                <option value="0">Sunday</option>
                 <option value="6">Saturday</option>
+                <option value="0">Sunday</option>
+                <option value="1">Monday</option>
+                <option value="2">Tuesday</option>
+                <option value="3">Wednesday</option>
+                <option value="4">Thursday</option>
+                <option value="5">Friday</option>
               </select>
             </div>
 
@@ -407,6 +448,10 @@ export const LogsAndSettingsView: React.FC<LogsAndSettingsViewProps> = ({
                         onSaveSettings({ outsideAlertMinutes: Math.min(720, v) });
                       }
                     }}
+                    onBlur={() => {
+                      const v = parseInt(customAlertMins, 10);
+                      handleAlertMinutesChange(Number.isNaN(v) ? state.settings.outsideAlertMinutes : v);
+                    }}
                     className="min-h-[36px] w-16 rounded-lg border border-slate-200 px-2 py-1 text-center font-mono text-xs text-slate-900 tabular-nums"
                   />
                   <span className="text-xs text-slate-500">min</span>
@@ -415,44 +460,128 @@ export const LogsAndSettingsView: React.FC<LogsAndSettingsViewProps> = ({
             </div>
 
             {/* End-of-Day Reminder */}
-            <div className="flex items-center justify-between gap-3 border-t border-slate-100 pt-3.5">
-              <div>
-                <label htmlFor="eod-alert-toggle" className="block text-xs font-semibold text-slate-900">
-                  End-of-day shift reminder
-                </label>
-                <span className="text-[11px] text-slate-500">
-                  Reminds 15m after closing time if still clocked in
-                </span>
+            <div className="border-t border-slate-100 pt-3.5">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <label htmlFor="eod-alert-toggle" className="block text-xs font-semibold text-slate-900">
+                    End-of-day shift reminder
+                  </label>
+                  <span className="text-[11px] text-slate-500">
+                    Reminds {state.settings.endOfDayReminderMinutes}m after closing time if still clocked in
+                  </span>
+                </div>
+                <input
+                  id="eod-alert-toggle"
+                  type="checkbox"
+                  checked={state.settings.endOfDayReminderEnabled}
+                  onChange={(e) => handleToggleEodAlert(e.target.checked)}
+                  className="h-5 w-5 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                />
               </div>
-              <input
-                id="eod-alert-toggle"
-                type="checkbox"
-                checked={state.settings.endOfDayReminderEnabled}
-                onChange={(e) => handleToggleEodAlert(e.target.checked)}
-                className="h-5 w-5 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
-              />
+
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                {EOD_PRESETS.map((mins) => (
+                  <button
+                    key={mins}
+                    type="button"
+                    onClick={() => handleEodMinutesChange(mins)}
+                    className={`min-h-[36px] rounded-lg px-2.5 py-1 text-xs font-semibold tabular-nums transition-colors ${
+                      state.settings.endOfDayReminderMinutes === mins
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200/80'
+                    }`}
+                  >
+                    {mins}m
+                  </button>
+                ))}
+                <div className="flex items-center gap-1">
+                  <input
+                    type="number"
+                    min="0"
+                    max="240"
+                    aria-label="Custom end-of-day reminder delay in minutes"
+                    value={customEodMins}
+                    onChange={(e) => {
+                      setCustomEodMins(e.target.value);
+                      const v = parseInt(e.target.value, 10);
+                      if (!Number.isNaN(v) && v >= 0) {
+                        onSaveSettings({ endOfDayReminderMinutes: Math.min(240, v) });
+                      }
+                    }}
+                    onBlur={() => {
+                      const v = parseInt(customEodMins, 10);
+                      handleEodMinutesChange(Number.isNaN(v) ? state.settings.endOfDayReminderMinutes : v);
+                    }}
+                    className="min-h-[36px] w-16 rounded-lg border border-slate-200 px-2 py-1 text-center font-mono text-xs text-slate-900 tabular-nums"
+                  />
+                  <span className="text-xs text-slate-500">min</span>
+                </div>
+              </div>
             </div>
 
-            {/* 80% Weekly Limit Warning */}
-            <div className="flex items-center justify-between gap-3 border-t border-slate-100 pt-3.5">
-              <div>
-                <label
-                  htmlFor="wk-warning-toggle"
-                  className="block text-xs font-semibold text-slate-900"
-                >
-                  Weekly outside limit warning (80%)
-                </label>
-                <span className="text-[11px] text-slate-500">
-                  Alerts when outside limit allowance reaches 80%
-                </span>
+            {/* Weekly Limit Warning (%) */}
+            <div className="border-t border-slate-100 pt-3.5">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <label
+                    htmlFor="wk-warning-toggle"
+                    className="block text-xs font-semibold text-slate-900"
+                  >
+                    Weekly outside limit warning ({state.settings.weeklyLimitWarningPercent}%)
+                  </label>
+                  <span className="text-[11px] text-slate-500">
+                    Alerts when outside limit allowance reaches {state.settings.weeklyLimitWarningPercent}%
+                  </span>
+                </div>
+                <input
+                  id="wk-warning-toggle"
+                  type="checkbox"
+                  checked={state.settings.weeklyLimitWarningEnabled}
+                  onChange={(e) => onSaveSettings({ weeklyLimitWarningEnabled: e.target.checked })}
+                  className="h-5 w-5 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                />
               </div>
-              <input
-                id="wk-warning-toggle"
-                type="checkbox"
-                checked={state.settings.weeklyLimitWarningEnabled}
-                onChange={(e) => onSaveSettings({ weeklyLimitWarningEnabled: e.target.checked })}
-                className="h-5 w-5 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
-              />
+
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                {WEEKLY_WARN_PRESETS.map((pctVal) => (
+                  <button
+                    key={pctVal}
+                    type="button"
+                    onClick={() => handleWarnPercentChange(pctVal)}
+                    className={`min-h-[36px] rounded-lg px-2.5 py-1 text-xs font-semibold tabular-nums transition-colors ${
+                      state.settings.weeklyLimitWarningPercent === pctVal
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200/80'
+                    }`}
+                  >
+                    {pctVal}%
+                  </button>
+                ))}
+                <div className="flex items-center gap-1">
+                  <input
+                    type="number"
+                    min="1"
+                    max="100"
+                    aria-label="Custom weekly limit warning percentage"
+                    value={customWarnPct}
+                    onChange={(e) => {
+                      setCustomWarnPct(e.target.value);
+                      const v = parseInt(e.target.value, 10);
+                      if (!Number.isNaN(v) && v >= 1) {
+                        onSaveSettings({ weeklyLimitWarningPercent: Math.min(100, v) });
+                      }
+                    }}
+                    onBlur={() => {
+                      const v = parseInt(customWarnPct, 10);
+                      handleWarnPercentChange(
+                        Number.isNaN(v) ? state.settings.weeklyLimitWarningPercent : v
+                      );
+                    }}
+                    className="min-h-[36px] w-16 rounded-lg border border-slate-200 px-2 py-1 text-center font-mono text-xs text-slate-900 tabular-nums"
+                  />
+                  <span className="text-xs text-slate-500">%</span>
+                </div>
+              </div>
             </div>
 
             {notifPerm === 'denied' && (

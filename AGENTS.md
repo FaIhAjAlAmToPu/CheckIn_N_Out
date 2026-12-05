@@ -68,15 +68,15 @@ This document gives AI coding agents and contributors full architectural context
 * **Important:** Do not introduce paid mapping APIs unless explicitly requested (and if requested, follow the `google-maps-platform` skill workflow).
 
 ### E. Notification De-Duplication
-In `App.tsx`, use refs (`notifiedTripStartRef`, `notifiedEodDateRef`, `notifiedWeekStartRef`) so each outside trip, workday closing reminder, or 80% weekly warning fires at most once per cycle.
+In `App.tsx`, use refs (`notifiedTripStartRef`, `notifiedEodDateRef`, `notifiedWeekStartRef`) so each outside trip, workday closing reminder (`endOfDayReminderMinutes`), or weekly limit warning (`weeklyLimitWarningPercent`) fires at most once per cycle.
 
 ### F. Storage Schema & Migrations
 * Always preserve backward compatibility in `loadTrackerState()` (`org_inout_tracker_v1`, `org_inout_tracker_v2`, `org_inout_tracker_v3`) and keep `sanitizeSettings()` defensive against partial/old JSON backups.
 
-### G. Custom Workdays, Off Days & Adjusted Daily Averages
-* `settings.workingDays` (`number[]`, `0`–`6`, default `[1, 2, 3, 4, 5]`) must always retain at least 1 working day (`sanitizeWorkingDays` + UI guards).
+### G. Custom Workdays, Off Days & Pro-Rated Weekly Goals
+* Default schedule: `weekStart = 6` (Saturday), `weeklyGoalHours = 36`, `workingDays = [0, 1, 2, 3, 6]` (`Sat–Wed`, 5 days). Users can pick any day `0–6` as `weekStart` and any 1–7 weekdays as `workingDays` (`sanitizeWorkingDays` + UI guards ensure `>= 1` day).
 * `settings.offDays` (`string[]`, `"YYYY-MM-DD"` local date strings) marks specific dates as off days. Only dates falling on a scheduled workday reduce `activeDaysInWeek` inside `getWeekScheduleSummary()`.
-* Marking an off day **never discards** logged hours on that date; it recalculates `adjustedDailyGoalMs = goalMs / activeDaysInWeek` and `remainingPaceMs` across remaining active workdays.
+* Marking an off day **never discards** logged hours on that date; it proportionally reduces that week's target (`effectiveGoalMs = goalMs * activeDaysInWeek / scheduledDaysInWeek`) and recalculates `remainingPaceMs` across remaining active workdays.
 
 ---
 

@@ -30,6 +30,7 @@ import {
   getStatsInRange,
   getTodayRange,
   getWeekBounds,
+  getWeekScheduleSummary,
   hasTodayActivity,
   loadTrackerState,
   parseJSONBackup,
@@ -308,7 +309,12 @@ export default function App() {
       const { startMs } = getTodayRange(now);
       const [eh, em] = state.settings.thresholdEnd.split(':').map(Number);
       const reminderAt = new Date(startMs);
-      reminderAt.setHours(eh || 18, (em || 30) + 15, 0, 0);
+      reminderAt.setHours(
+        Number.isFinite(eh) ? eh : 18,
+        (Number.isFinite(em) ? em : 30) + (state.settings.endOfDayReminderMinutes ?? 15),
+        0,
+        0
+      );
       const todayKey = toDateInputValue(now);
 
       if (
@@ -326,16 +332,29 @@ export default function App() {
       }
     }
 
-    // 3. Weekly 80% outside limit warning
+    // 3. Weekly outside limit warning
     if (state.settings.weeklyLimitWarningEnabled && state.settings.goalMode === 'outside_limit') {
       const { startMs, endMs } = getWeekBounds(0, state.settings.weekStart, now);
       const wkStats = getStatsInRange(state, startMs, endMs, state.settings.thresholdEnabled, now);
-      const goalMs = Math.max(0.5, state.settings.weeklyGoalHours) * 3600000;
-      if (wkStats.outsideMs / goalMs >= 0.8 && notifiedWeekStartRef.current !== startMs) {
+      const baseGoalMs = Math.max(0.5, state.settings.weeklyGoalHours) * 3600000;
+      const schedule = getWeekScheduleSummary(
+        state.settings,
+        wkStats.outsideMs,
+        baseGoalMs,
+        startMs,
+        endMs,
+        now
+      );
+      const warnPct = Math.max(1, Math.min(100, state.settings.weeklyLimitWarningPercent || 80));
+      if (
+        schedule.effectiveGoalMs > 0 &&
+        wkStats.outsideMs / schedule.effectiveGoalMs >= warnPct / 100 &&
+        notifiedWeekStartRef.current !== startMs
+      ) {
         notifiedWeekStartRef.current = startMs;
         void sendAppNotification(
-          'Weekly Outside Allowance at 80%',
-          'You have used 80% of your weekly outside time limit.',
+          `Weekly Outside Allowance at ${warnPct}%`,
+          `You have used ${warnPct}% of your weekly outside time limit.`,
           'threshold-weekly-limit'
         );
       }
@@ -405,7 +424,7 @@ export default function App() {
       const startDate = new Date(prev.sessionStart);
       const [eh, em] = prev.settings.thresholdEnd.split(':').map(Number);
       const endDate = new Date(startDate);
-      endDate.setHours(eh || 18, em || 30, 0, 0);
+      endDate.setHours(Number.isFinite(eh) ? eh : 18, Number.isFinite(em) ? em : 30, 0, 0);
       let endMs = endDate.getTime();
       if (endMs <= prev.sessionStart) {
         const endOfDay = new Date(startDate);

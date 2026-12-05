@@ -22,22 +22,22 @@
 
 ### 3. Geolocation Auto-Detect (Zero API Cost)
 * Uses your device's built-in browser **Geolocation API** (`navigator.geolocation`) and local Haversine distance math—no external paid map APIs or API keys required.
-* Tap **Set Org Pin** -> **Use My Current Location** (or enter Latitude/Longitude manually) and choose a perimeter radius (`50m`, `100m`, `150m`, `250m`, or `500m`).
+* Tap **Set Org Pin** -> **Use My Current Location** (or enter Latitude/Longitude manually) and pick a preset (`50m`, `100m`, `150m`, `250m`, `500m`) or enter any custom perimeter radius (`20m–10,000m`).
 * While the app is open, **Auto-Detect** displays your live distance from the organization pin and offers two modes:
   * **Prompt to Sync (default):** Displays a one-tap banner when you cross inside or outside your organization perimeter.
   * **Auto-Switch:** Automatically transitions your status when crossing the perimeter.
 
 ### 4. Notifications & Reminders
-* **Fixed Outside Time Alert:** Enable browser notifications and choose a custom trip duration (`15m`, `30m`, `45m`, `60m`, or any custom minute limit). Fires an alert notification and an in-app banner if a single outside trip exceeds your threshold.
-* **End-of-Day Reminder:** Optional reminder 15 minutes after your closing threshold if you are still clocked in.
-* **Weekly Outside Limit Warning:** Optional alert when you reach 80% of your weekly outside allowance.
+* **Fixed Outside Time Alert:** Enable browser notifications and choose a preset (`15m`, `30m`, `45m`, `60m`) or any custom minute limit. Fires an alert notification and an in-app banner if a single outside trip exceeds your threshold.
+* **End-of-Day Reminder:** Optional reminder after your closing threshold with preset (`0m`, `15m`, `30m`) or custom delay minutes (`0–240m`) if you are still clocked in.
+* **Weekly Outside Limit Warning:** Optional alert when you reach a configurable percentage (`50%`, `75%`, `80%`, `90%`, or any custom `1–100%`) of your weekly outside allowance.
 
 ### 5. Weekly Reports, Custom Workdays, Off Days & Pacing
-* Navigate week-by-week (`Prev` / `Next`) with configurable week start day (**Monday**, **Sunday**, or **Saturday**).
-* **Custom Working Weekdays (Advanced Schedule):** Pick any combination of working weekdays (1–7 days) with quick presets (`Mon–Fri`, `Sun–Thu`, `Mon–Thu`, `Mon–Sat`) in **Logs & Goals -> Advanced Work Schedule** or directly from the **Weekly Report**.
-* **Off Days & Recalculated Daily Average Goal:** Mark Today as an **Off Day** from the Tracker (or toggle any scheduled workday off in the **Weekly Report**) for holidays or leave. Threshold keeps your weekly target intact and automatically calculates and displays your **new Daily Goal Avg** across the remaining active workdays (for example, `40h` over 5 days = `8h/day`, or `10h/day` with 1 off day and `13h 20m/day` with 2 off days).
+* Navigate week-by-week (`Prev` / `Next`) with any day of the week (**Saturday** through **Friday**) selectable as your starting weekday (defaults to **Saturday**).
+* **Custom Working Weekdays (Advanced Schedule):** Pick any combination of working weekdays (1–7 days) with quick presets (`Sat–Wed`, `Sun–Thu`, `Mon–Fri`, `Mon–Thu`) in **Logs & Goals -> Advanced Work Schedule** or directly from the **Weekly Report** (defaults to `Sat–Wed`, 5 days).
+* **Off Days & Pro-Rated Weekly Goal:** Mark Today as an **Off Day** from the Tracker (or toggle any scheduled workday off in the **Weekly Report**) for holidays or leave. Threshold proportionally reduces that week's target (`effectiveGoalMs = baseGoalMs * activeDaysInWeek / scheduledDaysInWeek`, e.g., `36h` over 5 days becomes `28h 48m` with 1 off day and `21h 36m` with 2 off days) while displaying the per-day target average (`7h 12m/day`) and updated pacing across remaining active workdays.
 * Three weekly goal modes:
-  1. **Reach Inside Hours** (e.g., `40h/week` inside)
+  1. **Reach Inside Hours** (e.g., `36h/week` inside by default)
   2. **Stay Under Outside Limit** (e.g., max `5h/week` outside)
   3. **Reach Outside / Field Hours** (e.g., `10h/week` field visits)
 * Includes **Weekly Pacing Hints** across your remaining active workdays, a **7-day Inside vs. Outside paired bar chart**, and a **day-by-day breakdown table**.

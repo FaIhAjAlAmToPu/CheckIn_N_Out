@@ -51,11 +51,19 @@ export const WeeklyReportView: React.FC<WeeklyReportViewProps> = ({
 
   const avgOutMs = totals.outsideTrips > 0 ? totals.outsideMs / totals.outsideTrips : 0;
 
-  // Weekly goal computation
-  const goalMs = Math.max(0.5, state.settings.weeklyGoalHours || 1) * 3600000;
+  // Weekly goal computation (pro-rated when scheduled workdays are marked as off days)
+  const baseGoalMs = Math.max(0.5, state.settings.weeklyGoalHours || 1) * 3600000;
   const mode = state.settings.goalMode;
   const metricMs = mode === 'inside_target' ? totals.insideMs : totals.outsideMs;
-  const pct = Math.min(100, Math.round((metricMs / goalMs) * 100));
+  const schedule = getWeekScheduleSummary(state.settings, metricMs, baseGoalMs, startMs, endMs, now);
+  const effectiveGoalMs = schedule.effectiveGoalMs;
+  const hasOffReduction = schedule.explicitOffDaysInWeek > 0;
+  const pct =
+    effectiveGoalMs > 0
+      ? Math.min(100, Math.round((metricMs / effectiveGoalMs) * 100))
+      : metricMs > 0
+        ? 100
+        : 0;
 
   let goalHeadline = '';
   let goalTone = 'text-slate-900';
@@ -63,47 +71,61 @@ export const WeeklyReportView: React.FC<WeeklyReportViewProps> = ({
   let goalLeft = '';
   let goalRight = '';
 
-  if (mode === 'inside_target') {
-    if (metricMs >= goalMs) {
+  if (effectiveGoalMs <= 0) {
+    goalHeadline = 'All scheduled workdays off this week (0h target)';
+    goalTone = 'text-amber-800';
+    barColor = 'bg-amber-500';
+    goalLeft =
+      mode === 'inside_target'
+        ? `${formatHuman(metricMs)} inside`
+        : `${formatHuman(metricMs)} outside`;
+    goalRight = `Target: 0h (base ${formatHuman(baseGoalMs)})`;
+  } else if (mode === 'inside_target') {
+    if (metricMs >= effectiveGoalMs) {
       goalHeadline = `Inside Goal Reached (${pct}%)`;
       goalTone = 'text-emerald-700';
       barColor = 'bg-emerald-600';
     } else {
-      goalHeadline = `${formatHuman(goalMs - metricMs)} more inside to reach goal`;
+      goalHeadline = `${formatHuman(effectiveGoalMs - metricMs)} more inside to reach goal`;
       barColor = 'bg-blue-600';
     }
     goalLeft = `${formatHuman(metricMs)} inside (${pct}%)`;
-    goalRight = `Target: ${formatHuman(goalMs)}`;
+    goalRight = hasOffReduction
+      ? `Target: ${formatHuman(effectiveGoalMs)} (base ${formatHuman(baseGoalMs)})`
+      : `Target: ${formatHuman(effectiveGoalMs)}`;
   } else if (mode === 'outside_limit') {
-    if (metricMs <= goalMs) {
-      goalHeadline = `Within Outside Limit (${formatHuman(goalMs - metricMs)} remaining)`;
+    const warnThresholdPct = Math.max(1, Math.min(100, state.settings.weeklyLimitWarningPercent || 80));
+    if (metricMs <= effectiveGoalMs) {
+      goalHeadline = `Within Outside Limit (${formatHuman(effectiveGoalMs - metricMs)} remaining)`;
       goalTone = 'text-emerald-700';
-      barColor = pct > 85 ? 'bg-amber-500' : 'bg-emerald-600';
+      barColor = pct >= warnThresholdPct ? 'bg-amber-500' : 'bg-emerald-600';
     } else {
-      goalHeadline = `Outside Limit Exceeded by ${formatHuman(metricMs - goalMs)}`;
+      goalHeadline = `Outside Limit Exceeded by ${formatHuman(metricMs - effectiveGoalMs)}`;
       goalTone = 'text-red-700';
       barColor = 'bg-red-600';
     }
     goalLeft = `${formatHuman(metricMs)} outside (${pct}%)`;
-    goalRight = `Max Limit: ${formatHuman(goalMs)}`;
+    goalRight = hasOffReduction
+      ? `Max Limit: ${formatHuman(effectiveGoalMs)} (base ${formatHuman(baseGoalMs)})`
+      : `Max Limit: ${formatHuman(effectiveGoalMs)}`;
   } else {
-    if (metricMs >= goalMs) {
+    if (metricMs >= effectiveGoalMs) {
       goalHeadline = `Field / Outside Target Reached (${pct}%)`;
       goalTone = 'text-emerald-700';
       barColor = 'bg-emerald-600';
     } else {
-      goalHeadline = `${formatHuman(goalMs - metricMs)} more outside to reach target`;
+      goalHeadline = `${formatHuman(effectiveGoalMs - metricMs)} more outside to reach target`;
       barColor = 'bg-amber-500';
     }
     goalLeft = `${formatHuman(metricMs)} outside (${pct}%)`;
-    goalRight = `Target: ${formatHuman(goalMs)}`;
+    goalRight = hasOffReduction
+      ? `Target: ${formatHuman(effectiveGoalMs)} (base ${formatHuman(baseGoalMs)})`
+      : `Target: ${formatHuman(effectiveGoalMs)}`;
   }
-
-  const schedule = getWeekScheduleSummary(state.settings, metricMs, goalMs, startMs, endMs, now);
 
   const pacingHint =
     weekOffset === 0
-      ? getWeeklyPacingHint(metricMs, goalMs, state.settings, startMs, endMs, now)
+      ? getWeeklyPacingHint(metricMs, baseGoalMs, state.settings, startMs, endMs, now)
       : null;
 
   // 7-day dataset
@@ -302,19 +324,19 @@ export const WeeklyReportView: React.FC<WeeklyReportViewProps> = ({
                     {schedule.explicitOffDaysInWeek > 0 ? (
                       <>
                         <span className="font-semibold text-amber-700">
-                          Adjusted for {schedule.explicitOffDaysInWeek} off day
+                          Reduced for {schedule.explicitOffDaysInWeek} off day
                           {schedule.explicitOffDaysInWeek === 1 ? '' : 's'}
                         </span>
                         <span className="mx-1.5 text-slate-300" aria-hidden="true">·</span>
                         <span>
-                          {schedule.activeDaysInWeek} of {schedule.scheduledDaysInWeek} workdays (base{' '}
-                          {formatHuman(schedule.baseDailyGoalMs)}/day)
+                          {schedule.activeDaysInWeek} of {schedule.scheduledDaysInWeek} workdays (
+                          {formatHuman(baseGoalMs)} → {formatHuman(effectiveGoalMs)})
                         </span>
                       </>
                     ) : (
                       <span>
                         Across {schedule.activeDaysInWeek} scheduled workday
-                        {schedule.activeDaysInWeek === 1 ? '' : 's'} ({formatHuman(goalMs)} weekly)
+                        {schedule.activeDaysInWeek === 1 ? '' : 's'} ({formatHuman(effectiveGoalMs)} weekly)
                       </span>
                     )}
                   </p>

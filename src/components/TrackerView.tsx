@@ -98,10 +98,15 @@ export const TrackerView: React.FC<TrackerViewProps> = ({
     state.settings.outsideAlertEnabled &&
     outsideElapsedMs >= state.settings.outsideAlertMinutes * 60000;
 
-  // End-of-day reminder banner check (past thresholdEnd + 15m while still active)
+  // End-of-day reminder banner check (past thresholdEnd + configured minutes while still active)
   const [endH, endM] = state.settings.thresholdEnd.split(':').map(Number);
   const endReminderTime = new Date(startMs);
-  endReminderTime.setHours(endH || 18, (endM || 30) + 15, 0, 0);
+  endReminderTime.setHours(
+    Number.isFinite(endH) ? endH : 18,
+    (Number.isFinite(endM) ? endM : 30) + (state.settings.endOfDayReminderMinutes ?? 15),
+    0,
+    0
+  );
   const showEndOfDayBanner =
     state.settings.endOfDayReminderEnabled &&
     state.currentState !== 'off' &&
@@ -583,7 +588,7 @@ export const TrackerView: React.FC<TrackerViewProps> = ({
                 <span className="mx-1.5 text-amber-300" aria-hidden="true">·</span>
                 <span>
                   {weekSchedule.activeDaysInWeek > 0
-                    ? `New avg: ${formatHuman(weekSchedule.adjustedDailyGoalMs)}/day (${weekSchedule.activeDaysInWeek} active)`
+                    ? `Weekly goal: ${formatHuman(weekSchedule.effectiveGoalMs)} (${weekSchedule.activeDaysInWeek} active)`
                     : 'All workdays marked off this week'}
                 </span>
               </div>
@@ -598,8 +603,7 @@ export const TrackerView: React.FC<TrackerViewProps> = ({
                   <>
                     <span className="mx-1.5 text-slate-300" aria-hidden="true">·</span>
                     <span className="text-amber-700">
-                      Adjusted ({weekSchedule.explicitOffDaysInWeek} off day
-                      {weekSchedule.explicitOffDaysInWeek === 1 ? '' : 's'})
+                      Weekly goal: {formatHuman(weekSchedule.effectiveGoalMs)} ({weekSchedule.explicitOffDaysInWeek} off)
                     </span>
                   </>
                 )}

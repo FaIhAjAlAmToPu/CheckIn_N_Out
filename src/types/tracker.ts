@@ -36,7 +36,9 @@ export interface TrackerSettings {
   outsideAlertEnabled: boolean;
   outsideAlertMinutes: number;
   endOfDayReminderEnabled: boolean;
+  endOfDayReminderMinutes: number;
   weeklyLimitWarningEnabled: boolean;
+  weeklyLimitWarningPercent: number;
 }
 
 export interface TrackerState {

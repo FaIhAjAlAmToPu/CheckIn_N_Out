@@ -535,7 +535,7 @@ export const OrgLocationModal: React.FC<OrgLocationModalProps> = ({
   const [label, setLabel] = useState('Main Office');
   const [latStr, setLatStr] = useState('');
   const [lngStr, setLngStr] = useState('');
-  const [radiusMeters, setRadiusMeters] = useState(100);
+  const [radiusInput, setRadiusInput] = useState('100');
   const [enableAuto, setEnableAuto] = useState(true);
   const [syncMode, setSyncMode] = useState<AutoSyncMode>('prompt');
   const [locating, setLocating] = useState(false);
@@ -547,7 +547,7 @@ export const OrgLocationModal: React.FC<OrgLocationModalProps> = ({
       setLabel(orgLocation?.label || 'Main Office');
       setLatStr(orgLocation ? String(orgLocation.lat) : '');
       setLngStr(orgLocation ? String(orgLocation.lng) : '');
-      setRadiusMeters(orgLocation?.radiusMeters || 100);
+      setRadiusInput(String(orgLocation?.radiusMeters || 100));
       setEnableAuto(orgLocation ? autoDetectEnabled : true);
       setSyncMode(autoSyncMode);
       setAccuracyHint('');
@@ -556,6 +556,8 @@ export const OrgLocationModal: React.FC<OrgLocationModalProps> = ({
   }, [open, orgLocation, autoDetectEnabled, autoSyncMode]);
 
   if (!open) return null;
+
+  const parsedRadius = parseInt(radiusInput, 10);
 
   const handleUseCurrentLocation = async () => {
     setLocating(true);
@@ -581,11 +583,15 @@ export const OrgLocationModal: React.FC<OrgLocationModalProps> = ({
       setError('Enter valid coordinates or tap "Use My Current Location".');
       return;
     }
+    if (Number.isNaN(parsedRadius) || parsedRadius < 20 || parsedRadius > 10000) {
+      setError('Enter a perimeter radius between 20m and 10,000m.');
+      return;
+    }
     onSave(
       {
         lat,
         lng,
-        radiusMeters,
+        radiusMeters: parsedRadius,
         label: label.trim() || 'Organization',
       },
       enableAuto,
@@ -693,15 +699,20 @@ export const OrgLocationModal: React.FC<OrgLocationModalProps> = ({
           </div>
 
           <div>
-            <span className="block text-xs font-semibold text-slate-700">Perimeter Radius</span>
+            <label htmlFor="org-custom-radius" className="block text-xs font-semibold text-slate-700">
+              Perimeter Radius (meters)
+            </label>
             <div className="mt-1.5 grid grid-cols-5 gap-1.5">
               {RADIUS_OPTIONS.map((r) => (
                 <button
                   key={r}
                   type="button"
-                  onClick={() => setRadiusMeters(r)}
+                  onClick={() => {
+                    setRadiusInput(String(r));
+                    setError('');
+                  }}
                   className={`min-h-[38px] rounded-lg text-xs font-semibold tabular-nums transition-colors ${
-                    radiusMeters === r
+                    parsedRadius === r
                       ? 'bg-slate-900 text-white'
                       : 'bg-slate-100 text-slate-700 hover:bg-slate-200/80'
                   }`}
@@ -709,6 +720,23 @@ export const OrgLocationModal: React.FC<OrgLocationModalProps> = ({
                   {r}m
                 </button>
               ))}
+            </div>
+            <div className="mt-2 flex items-center gap-2">
+              <span className="text-xs font-medium text-slate-500">Custom:</span>
+              <input
+                id="org-custom-radius"
+                type="number"
+                min="20"
+                max="10000"
+                step="1"
+                value={radiusInput}
+                onChange={(e) => {
+                  setRadiusInput(e.target.value);
+                  setError('');
+                }}
+                className="min-h-[38px] w-24 rounded-lg border border-slate-200 px-2.5 py-1.5 font-mono text-xs text-slate-900 tabular-nums"
+              />
+              <span className="text-xs text-slate-500">m (min 20m)</span>
             </div>
           </div>
 
@@ -792,10 +820,10 @@ interface WorkScheduleModalProps {
 }
 
 const SCHEDULE_PRESETS: Array<{ label: string; days: number[] }> = [
-  { label: 'Mon–Fri', days: [1, 2, 3, 4, 5] },
+  { label: 'Sat–Wed', days: [0, 1, 2, 3, 6] },
   { label: 'Sun–Thu', days: [0, 1, 2, 3, 4] },
+  { label: 'Mon–Fri', days: [1, 2, 3, 4, 5] },
   { label: 'Mon–Thu', days: [1, 2, 3, 4] },
-  { label: 'Mon–Sat', days: [1, 2, 3, 4, 5, 6] },
 ];
 
 export const WorkScheduleModal: React.FC<WorkScheduleModalProps> = ({

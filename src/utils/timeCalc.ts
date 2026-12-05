@@ -6,13 +6,13 @@ const LEGACY_KEYS = ['org_inout_tracker_v2', 'org_inout_tracker_v1'];
 export const DEFAULT_THRESHOLD_START = '08:00';
 export const DEFAULT_THRESHOLD_END = '18:30';
 
-export const DEFAULT_WORKING_DAYS = [1, 2, 3, 4, 5]; // Mon - Fri
+export const DEFAULT_WORKING_DAYS = [0, 1, 2, 3, 6]; // Sat - Wed (5 days)
 
 export function getDefaultSettings(): TrackerSettings {
   return {
     goalMode: 'inside_target',
-    weeklyGoalHours: 40,
-    weekStart: 1,
+    weeklyGoalHours: 36,
+    weekStart: 6, // Saturday
     workingDays: [...DEFAULT_WORKING_DAYS],
     offDays: [],
     thresholdEnabled: true,
@@ -24,7 +24,9 @@ export function getDefaultSettings(): TrackerSettings {
     outsideAlertEnabled: false,
     outsideAlertMinutes: 30,
     endOfDayReminderEnabled: false,
+    endOfDayReminderMinutes: 15,
     weeklyLimitWarningEnabled: true,
+    weeklyLimitWarningPercent: 80,
   };
 }
 
@@ -80,7 +82,10 @@ function sanitizeSettings(raw: unknown): TrackerSettings {
       typeof s.weeklyGoalHours === 'number' && s.weeklyGoalHours > 0
         ? s.weeklyGoalHours
         : defaults.weeklyGoalHours,
-    weekStart: typeof s.weekStart === 'number' ? s.weekStart : defaults.weekStart,
+    weekStart:
+      typeof s.weekStart === 'number' && Number.isInteger(s.weekStart) && s.weekStart >= 0 && s.weekStart <= 6
+        ? s.weekStart
+        : defaults.weekStart,
     workingDays: sanitizeWorkingDays(s.workingDays),
     offDays: sanitizeOffDays(s.offDays),
     thresholdEnabled:
@@ -97,16 +102,28 @@ function sanitizeSettings(raw: unknown): TrackerSettings {
       typeof s.outsideAlertEnabled === 'boolean' ? s.outsideAlertEnabled : defaults.outsideAlertEnabled,
     outsideAlertMinutes:
       typeof s.outsideAlertMinutes === 'number' && s.outsideAlertMinutes >= 1
-        ? s.outsideAlertMinutes
+        ? Math.round(s.outsideAlertMinutes)
         : defaults.outsideAlertMinutes,
     endOfDayReminderEnabled:
       typeof s.endOfDayReminderEnabled === 'boolean'
         ? s.endOfDayReminderEnabled
         : defaults.endOfDayReminderEnabled,
+    endOfDayReminderMinutes:
+      typeof s.endOfDayReminderMinutes === 'number' &&
+      s.endOfDayReminderMinutes >= 0 &&
+      s.endOfDayReminderMinutes <= 240
+        ? Math.round(s.endOfDayReminderMinutes)
+        : defaults.endOfDayReminderMinutes,
     weeklyLimitWarningEnabled:
       typeof s.weeklyLimitWarningEnabled === 'boolean'
         ? s.weeklyLimitWarningEnabled
         : defaults.weeklyLimitWarningEnabled,
+    weeklyLimitWarningPercent:
+      typeof s.weeklyLimitWarningPercent === 'number' &&
+      s.weeklyLimitWarningPercent >= 1 &&
+      s.weeklyLimitWarningPercent <= 100
+        ? Math.round(s.weeklyLimitWarningPercent)
+        : defaults.weeklyLimitWarningPercent,
   };
 }
 
@@ -342,6 +359,8 @@ export interface WeekScheduleSummary {
   explicitOffDaysInWeek: number;
   activeDaysInWeek: number;
   remainingActiveDays: number;
+  baseGoalMs: number;
+  effectiveGoalMs: number;
   baseDailyGoalMs: number;
   adjustedDailyGoalMs: number;
   remainingPaceMs: number | null;
@@ -384,11 +403,13 @@ export function getWeekScheduleSummary(
   }
 
   const activeDaysInWeek = Math.max(0, scheduledDaysInWeek - explicitOffDaysInWeek);
+  const effectiveGoalMs =
+    scheduledDaysInWeek > 0 ? (goalMs * activeDaysInWeek) / scheduledDaysInWeek : 0;
   const baseDailyGoalMs = scheduledDaysInWeek > 0 ? goalMs / scheduledDaysInWeek : 0;
-  const adjustedDailyGoalMs = activeDaysInWeek > 0 ? goalMs / activeDaysInWeek : 0;
+  const adjustedDailyGoalMs = activeDaysInWeek > 0 ? effectiveGoalMs / activeDaysInWeek : 0;
   const remainingPaceMs =
-    settings.goalMode !== 'outside_limit' && metricMs < goalMs && remainingActiveDays > 0
-      ? (goalMs - metricMs) / remainingActiveDays
+    settings.goalMode !== 'outside_limit' && metricMs < effectiveGoalMs && remainingActiveDays > 0
+      ? (effectiveGoalMs - metricMs) / remainingActiveDays
       : null;
 
   return {
@@ -396,6 +417,8 @@ export function getWeekScheduleSummary(
     explicitOffDaysInWeek,
     activeDaysInWeek,
     remainingActiveDays,
+    baseGoalMs: goalMs,
+    effectiveGoalMs,
     baseDailyGoalMs,
     adjustedDailyGoalMs,
     remainingPaceMs,
@@ -410,22 +433,28 @@ export function getWeeklyPacingHint(
   weekEndMs: number,
   now: number = Date.now()
 ): string | null {
+  const summary = getWeekScheduleSummary(settings, metricMs, goalMs, weekStartMs, weekEndMs, now);
+  const targetMs = summary.effectiveGoalMs;
+
   if (settings.goalMode === 'outside_limit') {
-    const ratio = metricMs / goalMs;
-    if (ratio >= 0.8 && ratio <= 1) {
+    if (targetMs <= 0) {
+      return 'All scheduled workdays are marked as off days this week.';
+    }
+    const warnThreshold = Math.max(1, Math.min(100, settings.weeklyLimitWarningPercent || 80)) / 100;
+    const ratio = metricMs / targetMs;
+    if (ratio >= warnThreshold && ratio <= 1) {
       return `${Math.round(ratio * 100)}% of weekly outside allowance used — pace carefully.`;
     }
     return null;
   }
 
-  if (metricMs >= goalMs) return null;
-
-  const summary = getWeekScheduleSummary(settings, metricMs, goalMs, weekStartMs, weekEndMs, now);
   if (summary.activeDaysInWeek === 0) {
     return 'All scheduled workdays are marked as off days this week.';
   }
 
-  const remainingMs = goalMs - metricMs;
+  if (metricMs >= targetMs) return null;
+
+  const remainingMs = targetMs - metricMs;
   if (summary.remainingActiveDays > 0 && summary.remainingPaceMs !== null) {
     return `Pace: ~${formatHuman(summary.remainingPaceMs)}/day across ${summary.remainingActiveDays} remaining workday${summary.remainingActiveDays === 1 ? '' : 's'}.`;
   }
@@ -514,16 +543,18 @@ export function buildWeeklySummaryText(
     );
   }
 
-  lines.push(
-    `Weekly Goal: ${state.settings.weeklyGoalHours}h (${state.settings.goalMode.replace('_', ' ')})`
-  );
-  if (schedule.activeDaysInWeek > 0) {
-    const offNote =
-      schedule.explicitOffDaysInWeek > 0
-        ? ` (${schedule.explicitOffDaysInWeek} off day${schedule.explicitOffDaysInWeek === 1 ? '' : 's'})`
-        : '';
+  if (schedule.explicitOffDaysInWeek > 0) {
     lines.push(
-      `Daily Goal Avg: ${formatHuman(schedule.adjustedDailyGoalMs)}/day across ${schedule.activeDaysInWeek} active day${schedule.activeDaysInWeek === 1 ? '' : 's'}${offNote}`
+      `Weekly Goal: ${formatHuman(schedule.effectiveGoalMs)} (adjusted from ${state.settings.weeklyGoalHours}h for ${schedule.explicitOffDaysInWeek} off day${schedule.explicitOffDaysInWeek === 1 ? '' : 's'} · ${state.settings.goalMode.replace('_', ' ')})`
+    );
+  } else {
+    lines.push(
+      `Weekly Goal: ${state.settings.weeklyGoalHours}h (${state.settings.goalMode.replace('_', ' ')})`
+    );
+  }
+  if (schedule.activeDaysInWeek > 0) {
+    lines.push(
+      `Daily Goal Avg: ${formatHuman(schedule.adjustedDailyGoalMs)}/day across ${schedule.activeDaysInWeek} active workday${schedule.activeDaysInWeek === 1 ? '' : 's'}`
     );
   }
   return lines.join('\n');
